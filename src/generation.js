@@ -258,7 +258,9 @@ async function generate(action='new'){
   // ST path, continue/revise: earlier parts join the chat history itself (after the RP up to the series anchor),
   // and the final user turn is only the short request.
   const nativeConversation=useSTContext?C.nativeTurns(options,task,prior,baseAction,{lore:bundle.lore,regen:action==='regenerate'}):null;
-  const history=useSTContext?{limit:options.scope==='all'?null:Number(options.scope),anchor:action!=='new'?anchor:null,exclude:options.historyExclude===true,append:nativeConversation?.turns||null}:undefined;
+  const recapCounts=nativeConversation?await Promise.all(nativeConversation.recaps.map(t=>bundle.counter.text(t))):null;
+  const digest=nativeConversation?await seriesSynopsis(nativeConversation,options,bundle.cid,recapCounts):null;
+  const history=useSTContext?{limit:options.scope==='all'?null:Number(options.scope),anchor:action!=='new'?anchor:null,exclude:options.historyExclude===true,append:nativeConversation?.turns||null,recaps:nativeConversation?.recaps||null,digest,recapBudget:options.recapTokens,recapTokens:recapCounts}:undefined;
   let historyReport=null;
   record.content=await sendGeneration({connectionId:bundle.cid,messages,parameters:{maxTokens:options.maxTokens},streaming:false,runId,useSillyTavernContext:useSTContext,selectedLoreOnly:useSTContext&&options.loreMode==='selected',quietPrompt:useSTContext?(nativeConversation?nativeConversation.final:messages[0]?.content):undefined,auxiliaryTurns:options.mode!=='facet'?C.auxiliaryTurns(options,options.mode):[],marker:C.MARKER,history,forceExtensions:useSTContext?[...(s.forceExtensions||[])]:undefined,presetName:useSTContext?options.stPreset||'':undefined,onHistory:r=>historyReport=r},options,options.mode==='facet'?'다면 · AU 프로필 작성':action,t=>{partial=t;showLive(t);},bundle.counter);
   record.content=C.stripReasoning(record.content,options.reasoningBlocks);

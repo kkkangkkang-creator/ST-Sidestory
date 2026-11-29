@@ -72,3 +72,39 @@ test('the reference sheet links to the check, which lists registered texts, the 
  click('[data-sheet=memory-check]');assert.match($('.sheet').textContent,/✓ 들어감/);assert.match($('.sheet').textContent,/직접 넣음/);assert.match($('.sheet').textContent,/프롬프트에서 확인 3\/3개/);
  h.cleanup();await new Promise(r=>setTimeout(r,5));
 });
+
+test('earlier articles ride in full; those ST drops for space come back as their summaries',async()=>{
+ const {c,handlers}=stContext(),host=createSTHost({context:()=>c});c.extensionPrompts={};
+ const part=n=>`Part ${n} begins where the rain had not yet stopped over the harbour.\nThe ferry left late and nobody waited for it at the pier.`;
+ const append=[{role:'user',content:'OOC: Side Story — part 1'},{role:'assistant',content:part(1)},{role:'user',content:'OOC: Side Story — part 2'},{role:'assistant',content:part(2)},{role:'user',content:'OOC: Side Story — part 3'},{role:'assistant',content:part(3)}];
+ c.generateQuietPrompt=async a=>{
+  const chat=c.chat.map(m=>({...m}));await globalThis.sideStoryGenerateInterceptor(chat,0,()=>{},'quiet');
+  // Like ST with a full context: the oldest history (RP turns and part 1) did not fit; parts 2 and 3 did.
+  const kept=chat.filter(m=>!String(m.mes).includes('Part 1 begins')&&m.extra?.sideStory);
+  handlers.get('ready')({chat:[{role:'system',content:'MAIN'},...kept.map(m=>({role:m.is_user?'user':'assistant',content:m.mes})),{role:'system',content:a.quietPrompt}],dryRun:false});return 'OK';
+ };
+ let info;
+ await host.generate({useSillyTavernContext:true,quietPrompt:'<SIDESTORY>\nASK\n</SIDESTORY>',parameters:{maxTokens:10},history:{limit:null,anchor:null,exclude:false,append,recaps:['RECAP ONE','RECAP TWO','RECAP THREE']},onPromptReady:x=>info=x});
+ const last=info.messages.at(-1).content;
+ assert.match(last,/^OOC: Side Story so far — earlier parts that did not fit in the chat history, summarized:\n1\. RECAP ONE\n\n<SIDESTORY>/);
+ assert(!last.includes('RECAP TWO')&&!last.includes('RECAP THREE'),'parts that fit are not summarised again');
+ assert.deepEqual(info.history.parts,{total:3,full:2,summarized:1});
+ host.cleanup();
+});
+
+test('dropped parts covered by the series synopsis are sent as the synopsis, newer ones as their summaries',async()=>{
+ const {c,handlers}=stContext(),host=createSTHost({context:()=>c});c.extensionPrompts={};
+ const part=n=>`Chapter ${n} opens on a grey morning in the old port town.\nLetters number ${n} arrive with the ferry and nobody reads them.`;
+ const append=[1,2,3,4].flatMap(n=>[{role:'user',content:'OOC: Side Story — part '+n},{role:'assistant',content:part(n)}]);
+ c.generateQuietPrompt=async a=>{
+  const chat=c.chat.map(m=>({...m}));await globalThis.sideStoryGenerateInterceptor(chat,0,()=>{},'quiet');
+  const kept=chat.filter(m=>m.extra?.sideStory&&!/Chapter [123] /.test(m.mes));
+  handlers.get('ready')({chat:[{role:'system',content:'MAIN'},...kept.map(m=>({role:m.is_user?'user':'assistant',content:m.mes})),{role:'system',content:a.quietPrompt}],dryRun:false});return 'OK';
+ };
+ let info;
+ await host.generate({useSillyTavernContext:true,quietPrompt:'<SIDESTORY>\nASK\n</SIDESTORY>',parameters:{maxTokens:10},history:{limit:null,anchor:null,exclude:false,append,recaps:['R1','R2','R3','R4'],digest:{upTo:2,text:'THE STORY SO FAR'},recapBudget:8000},onPromptReady:x=>info=x});
+ const last=info.messages.at(-1).content;
+ assert.match(last,/summarized:\nParts 1–2, story so far: THE STORY SO FAR\n3\. R3\n\n<SIDESTORY>/);
+ assert(!/\b1\. R1|\b2\. R2|R4/.test(last));assert.deepEqual(info.history.parts,{total:4,full:1,summarized:3});
+ host.cleanup();
+});

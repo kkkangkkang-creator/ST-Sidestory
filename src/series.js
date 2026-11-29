@@ -58,3 +58,47 @@ function continueKnobs(mode){const v=continueKnobValues(mode);if(!v)return '';co
  return `<span class="label">말하기 옵션</span><div class="knobs grid-2">${sel('묻는 사람','speakAsker',[['user',userName()],['outsider','이야기 속 제3자'],['author','작가']])}${sel('말하는 방식','innerHonesty',honesty)}</div><label class="row switch"><span class="grow">속마음 함께 보기<small>답변마다 접어 둔 속마음을 함께 만들어요</small></span><input type="checkbox" class="toggle" data-continue-knob="showInnerThoughts" ${v.showInnerThoughts?'checked':''}></label>`;}
 function setContinueKnob(t){const key=t.dataset.continueKnob;continuationKnobs={...(continuationKnobs||{}),[key]:t.type==='checkbox'?t.checked:t.value};}
 
+
+/* ---------- series synopsis: when the summaries of earlier parts outgrow the budget, the oldest fold into one running synopsis */
+const SYNOPSIS_BATCH=60;
+function synopsisSystem(o){return `You condense the summaries of earlier parts of an ongoing side story into one running synopsis the writer will rely on. Keep the key events in order, how relationships and situations changed, promises, secrets and unresolved threads, and names exactly as written. Drop scene detail and wording. Write in ${o.language||'the language of the summaries'}, about ${o.digestTokens} tokens, as plain prose paragraphs without headings or lists. Return only the synopsis.`;}
+async function summarizeWith(o,cid,system,user,label,maxTokens){const counter=stHost.tokenCounter(cid);const text=await sendGeneration({connectionId:cid,messages:[{role:'system',content:system},{role:'user',content:user}],parameters:{maxTokens},streaming:false,runId:H.uuid()},o,label,()=>{},counter);return C.stripReasoning(String(text||''),o.reasoningBlocks).trim();}
+/** Returns {upTo,text} when older parts are folded into a synopsis, building or extending the cached one as needed. */
+async function seriesSynopsis(conv,o,fallbackCid,counts){
+ const parts=conv?.parts||[],recaps=conv?.recaps||[];if(parts.length<3)return null;
+ const cost=i=>Number(counts?.[i])||Math.ceil(recaps[i].length/2);
+ if(recaps.reduce((n,_,i)=>n+cost(i),0)<=o.recapTokens)return null;
+ // The newest summaries stay one per part (about 60% of the budget); everything older goes into the synopsis.
+ let room=Math.floor(o.recapTokens*0.6),upTo=parts.length;for(let i=parts.length-1;i>=0;i--){if(cost(i)>room)break;room-=cost(i);upTo=i;}
+ if(upTo<1)return null;
+ const ids=parts.slice(0,upTo).map(r=>r.id),root=records.find(r=>r.id===parts[0].id)||parts[0],cached=root.seriesDigest;
+ const prefix=cached?.text&&cached.covers.length<=ids.length&&cached.covers.every((x,i)=>x===ids[i])?cached.covers.length:0;
+ if(prefix===ids.length)return {upTo,text:cached.text};
+ const cid=o.summaryConnectionId||fallbackCid||'st-current';let text=prefix?cached.text:'';
+ try{
+  for(let i=prefix;i<upTo;i+=SYNOPSIS_BATCH){
+   const end=Math.min(upTo,i+SYNOPSIS_BATCH);say(`이전 아티클 줄거리 정리 중 · ${end}/${upTo}편`);
+   const list=recaps.slice(i,end).map((t,k)=>`Part ${i+k+1}: ${t.replace(/\s*\n\s*/g,' ')}`).join('\n');
+   text=await summarizeWith(o,cid,synopsisSystem(o),`${text?`<synopsis_so_far>\n${text}\n</synopsis_so_far>\n\n`:''}<part_summaries>\n${list}\n</part_summaries>\n\nReturn the updated synopsis covering parts 1–${end}.`,'이전 아티클 줄거리 정리',o.digestTokens*2+600);
+   if(!text)throw new Error('줄거리 정리 응답이 비어 있어요.');
+  }
+ }catch(e){if(e.name==='AbortError')throw e;say('이전 아티클 줄거리를 정리하지 못해 편별 요약으로 보내요: '+e.message,true);return prefix?{upTo:prefix,text:cached.text}:null;}
+ const next={...(records.find(r=>r.id===root.id)||root),seriesDigest:{covers:ids,text,createdAt:Date.now()}};await save(next);if(current?.id===next.id)current=next;
+ return {upTo,text};
+}
+function seriesRoot(record){const line=record?.seriesId?SideSeries.ordered(seriesMembers(record)):[];return line[0]?.record||null;}
+
+/* ---------- hidden summary of one article, and the series synopsis: view, edit, rebuild */
+let recapDraft=null;
+function recapBody(){const r=current;if(!r)return '';const auto=C.RECAP_MODES.has(r.mode);
+ return `<div class="stack"><p class="hint">이어 쓸 때 이 아티클이 컨텍스트에 다 들어가지 못하면 대신 쓰는 요약이에요. 화면에는 보이지 않아요.${auto?'':' 이 형식은 요약을 자동으로 받지 않아서, 비워 두면 글의 앞뒤 일부를 대신 넣어요.'}</p><textarea id="recap-text" rows="8" maxlength="4000" placeholder="무슨 일이 있었고 끝에서 어디까지 왔는지 두세 문장으로">${E(recapDraft??r.recap??'')}</textarea><button id="recap-regen" class="btn quiet" ${busy?'disabled':''}>${icon('refresh')}<span>요약 다시 만들기</span></button><p class="hint">다시 만들기는 설정 → API 연결의 요약용 연결을 써요.</p></div>`;}
+async function saveRecap(){if(!current)return;const text=String($('recap-text')?.value??recapDraft??'').trim().slice(0,4000),next={...(records.find(r=>r.id===current.id)||current),recap:text||undefined};await save(next);current=next;recapDraft=null;render();say(text?'요약을 저장했어요.':'요약을 비웠어요.');}
+async function regenerateRecap(){if(busy||!current)return;const r=current,o=C.settings(s);busy=true;busyTask='summary';controller=new AbortController();render();
+ try{say('요약을 다시 만드는 중…');const text=await summarizeWith(o,o.summaryConnectionId||o.connectionId||'st-current',`Summarize this part of a side story in two to four plain sentences: what happened and where things stand at the end. Write in ${o.language||'the language of the text'}. Return only the summary.`,C.plainText(r).slice(0,200000),'아티클 요약',600);
+  if(!text)throw new Error('요약 응답이 비어 있어요.');recapDraft=text.slice(0,4000);if(current?.id===r.id){sheet='recap-edit';}say('새 요약을 받았어요. 확인한 뒤 저장해 주세요.');}
+ catch(e){say(e.name==='AbortError'?'요약 만들기를 중단했어요.':e.message,true);}finally{busy=false;busyTask='';controller=null;if(alive)render();}}
+function synopsisBox(){const root=seriesRoot(current),d=root?.seriesDigest;
+ if(!d?.text)return `<p class="hint">편이 많아져 이전 아티클 요약이 ${Number(s.recapTokens).toLocaleString()}토큰을 넘으면, 오래된 편부터 "지금까지의 줄거리"로 정리해 여기에 보여 줘요.</p>`;
+ return `<details class="synopsis"><summary>지금까지의 줄거리 · 1~${d.covers.length}편</summary><textarea id="digest-text" rows="10" maxlength="40000">${E(d.text)}</textarea><div class="row"><button id="digest-save" class="btn small quiet">고친 내용 저장</button><button id="digest-clear" class="btn small quiet">지우고 다음에 새로 만들기</button></div></details>`;}
+async function saveDigest(clear=false){const root=seriesRoot(current);if(!root?.seriesDigest)return;const base=records.find(r=>r.id===root.id)||root,next=clear?{...base,seriesDigest:undefined}:{...base,seriesDigest:{...base.seriesDigest,text:String($('digest-text')?.value||'').trim().slice(0,40000)}};
+ if(!clear&&!next.seriesDigest.text)return;await save(next);if(current?.id===next.id)current=next;render();say(clear?'줄거리를 지웠어요. 다음 이어쓰기 때 새로 만들어요.':'줄거리를 저장했어요.');}
