@@ -189,9 +189,9 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         if(!dropped.length)return;
         let at=-1;for(let i=chat.length-1;i>=0;i--)if(textOf(chat[i]).includes(pending.marker)){at=i;break;}
         if(at<0||typeof chat[at].content!=='string')return;
-        const recaps=plan.recaps||[],lines=[],digest=plan.digest,upTo=digest?.text?Number(digest.upTo)||0:0;let room=Number(plan.recapBudget)||8000,skipped=0;
+        const recaps=plan.recaps||[],lines=[],digest=plan.digest,upTo=digest?.text?Number(digest.upTo)||0:0;let room=Number(plan.recapBudget)||3000,skipped=0;const costs=plan.recapTokens||[];
         // Newest first, so the parts nearest the request keep their summary if room runs out.
-        for(const i of [...dropped].reverse()){if(i<upTo)continue;let t=String(recaps[i]||'').trim().replace(/\s*\n\s*/g,' ')||'(no summary)';if(t.length>700)t=t.slice(0,700)+'…';if(t.length>room){skipped++;continue;}room-=t.length;lines.unshift(`${i+1}. ${t}`);}
+        for(const i of [...dropped].reverse()){if(i<upTo)continue;let t=String(recaps[i]||'').trim().replace(/\s*\n\s*/g,' ')||'(no summary)';if(t.length>700)t=t.slice(0,700)+'…';const cost=Number(costs[i])||Math.ceil(t.length/2);if(cost>room){skipped++;continue;}room-=cost;lines.unshift(`${i+1}. ${t}`);}
         if(skipped)lines.unshift(`(${skipped} earlier part${skipped>1?'s':''} omitted)`);
         if(upTo&&dropped.some(i=>i<upTo))lines.unshift(`Parts 1–${upTo}, story so far: ${String(digest.text).trim()}`);
         chat[at]={...chat[at],content:`OOC: Side Story so far — earlier parts that did not fit in the chat history, summarized:\n${lines.join('\n')}\n\n`+chat[at].content};

@@ -15,7 +15,7 @@ test('a long series folds old summaries into a cached synopsis; summaries can be
  const events=new Map(),raw=[];let finishGeneration,n=0;
  const recap=k=>`Recap ${k}: `+'the harbour plot thickens as letters arrive and old debts surface again. '.repeat(4);
  const c={chatId:'current',characterId:0,groupId:null,characters:[{avatar:'a.png',name:'A',data:{name:'A',description:''}}],chat:[{name:'A',mes:'HELLO',is_user:false}],chatMetadata:{},powerUserSettings:{personas:{'u.png':'U'},persona_descriptions:{}},name1:'U',mainApi:'openai',
-  extensionSettings:{st_sidestory:{mode:'story',recapBudget:1000,digestLength:400}},saveSettingsDebounced(){},
+  extensionSettings:{st_sidestory:{mode:'story',recapTokens:350,digestTokens:150}},saveSettingsDebounced(){},
   generateQuietPrompt:async()=>new Promise(resolve=>finishGeneration=resolve),getTokenCountAsync:async t=>Math.ceil(t.length/3),getTokenizerModel:()=>'m',eventTypes:{CHAT_CHANGED:'chat',WORLDINFO_ENTRIES_LOADED:'lore'},eventSource:{on(k,f){events.set(k,f);},removeListener(k){events.delete(k);}},
   generateRaw:async p=>{raw.push(p.prompt[1].content);return /two to four plain sentences/.test(p.prompt[0].content)?'REGENERATED RECAP':`SYNOPSIS v${raw.length}`;}};
  globalThis.SillyTavern={getContext:()=>c};
