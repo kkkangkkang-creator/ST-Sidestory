@@ -139,7 +139,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
     function historyProbes(turns){
         const out=[];
         for(const m of turns.slice(-3)){
-            const lines=String(m.content).split('\n').map(x=>x.trim()).filter(x=>x.length>=12&&!/[<>\[\]{}|]/.test(x)).sort((a,b)=>b.length-a.length);
+            const lines=String(m.content).replace(/^[^:\n]{1,60}:\s*/,'').split('\n').map(x=>x.trim()).filter(x=>x.length>=12&&!/[<>\[\]{}|]/.test(x)).sort((a,b)=>b.length-a.length);
             if(lines[0])out.push(lines[0].slice(0,40));
         }
         return out;
@@ -175,8 +175,25 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
             report.push({key:p.key,label:p.label,memory:p.memory,length:p.text.length,included,forced});
         }
         pending.extensionReport=report;
+        coverDroppedParts(chat);
         const turns=pending.historyTurns;
-        if(Array.isArray(turns)&&pending.historyReport){const text=full(),checked=turns.filter(t=>probesOf(t.content).length);if(checked.length)pending.historyReport={...pending.historyReport,checked:checked.length,found:checked.filter(t=>reported(t.content,text)).length};}
+        if(Array.isArray(turns)&&pending.historyReport){const text=full(),bare=t=>String(t.content).replace(/^[^:\n]{1,60}:\s*/,''),checked=turns.filter(t=>probesOf(bare(t)).length);if(checked.length)pending.historyReport={...pending.historyReport,checked:checked.length,found:checked.filter(t=>reported(bare(t),text)).length};}
+    }
+    /** Earlier Side Story parts ride in the chat history; ST drops the oldest when the context is full. Those get their summary in the request instead. */
+    function coverDroppedParts(chat){
+        const plan=pending.history,parts=(plan?.append||[]).filter(m=>m.role==='assistant');
+        if(!parts.length||!pending.historyReport)return;
+        const text=chat.map(textOf).join('\n'),dropped=[];
+        parts.forEach((m,i)=>{const probes=probesOf(m.content);if(!(probes.length?probes.every(x=>text.includes(x)):text.includes(String(m.content).trim().slice(0,40))))dropped.push(i);});
+        pending.historyReport={...pending.historyReport,parts:{total:parts.length,full:parts.length-dropped.length,summarized:dropped.length}};
+        if(!dropped.length)return;
+        let at=-1;for(let i=chat.length-1;i>=0;i--)if(textOf(chat[i]).includes(pending.marker)){at=i;break;}
+        if(at<0||typeof chat[at].content!=='string')return;
+        const recaps=plan.recaps||[],lines=[];let room=8000,skipped=0;
+        // Newest first, so the parts nearest the request keep their summary if room runs out.
+        for(const i of [...dropped].reverse()){let t=String(recaps[i]||'').trim().replace(/\s*\n\s*/g,' ')||'(no summary)';if(t.length>700)t=t.slice(0,700)+'…';if(t.length>room){skipped++;continue;}room-=t.length;lines.unshift(`${i+1}. ${t}`);}
+        if(skipped)lines.unshift(`(${skipped} earlier part${skipped>1?'s':''} omitted)`);
+        chat[at]={...chat[at],content:`OOC: Side Story so far — earlier parts that did not fit in the chat history, summarized:\n${lines.join('\n')}\n\n`+chat[at].content};
     }
     function shapePrompt(data) {
         if(!pending||data?.dryRun||!Array.isArray(data?.chat))return;
