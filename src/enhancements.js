@@ -16,8 +16,9 @@ function entryList(id){
   return (loreFilter==='all'||loreFilter===kind||(loreFilter==='checked'&&chosen.has(e.id)))&&[e.name,e.key,e.keysecondary].join(' ').toLowerCase().includes(words);
  });
  return entries.map(e=>{
-  const keys=[e.key,e.keysecondary].flat().filter(Boolean).join(', ');
-  return `<div class="lore-line"><label><input type="checkbox" data-lore-entry="${E(id)}" value="${E(e.id)}" ${chosen.has(e.id)?'checked':''}><span>${E(e.name)}<small>${!e.enabled?'ST 꺼짐 · ':''}${e.constant?'상시':keys?'키워드 · '+E(keys):'키워드 없음 · 항상 포함'}</small></span></label><details data-key="entry-${E(id)}-${E(e.id)}"><summary>내용</summary><p>${E(e.content)}</p></details></div>`;
+  const primary=C.loreKeys(e.key??e.keys),secondary=C.loreKeys(e.keysecondary??e.secondary_keys);
+  const keys=primary.length?primary.join(', ')+(e.selective&&secondary.length?' · 보조 '+secondary.join(', '):''):'';
+  return `<div class="lore-line"><label><input type="checkbox" data-lore-entry="${E(id)}" value="${E(e.id)}" ${chosen.has(e.id)?'checked':''}><span>${E(e.name)}<small>${!e.enabled?'ST 꺼짐 · ':''}${e.constant?'상시':keys?'키워드 · '+E(keys):'기본 키워드 없음 · 자동 활성화 제외'}</small></span></label><details data-key="entry-${E(id)}-${E(e.id)}"><summary>내용</summary><p>${E(e.content)}</p></details></div>`;
  }).join('')||'<p class="hint pad">조건에 맞는 엔트리가 없어요.</p>';
 }
 function loreEntriesView(id){
@@ -43,14 +44,15 @@ async function loadLoreEntries({force=false}={}){
 async function previewLore(){
  const el=$('lore-preview'),o=referenceOptions();if(!el)return;
  const continuing=mobilePane==='result'&&current?.chatId===chatId&&current.mode!=='facet';
- const task=continuing?(followupText('continue')||'앞의 결과를 바탕으로 다음 내용을 이어서 작성해줘.'):o.request.trim();
- o.loreScan=C.scanText(o,task,SillyTavern.getContext().chat||[],continuing?C.seriesChain(records,current):null);
+ const rawTask=continuing?(followupText('continue')||'앞의 결과를 바탕으로 다음 내용을 이어서 작성해줘.'):o.request.trim();
+ const ctx=SillyTavern.getContext(),task=C.expandNames(rawTask,{char:ctx.name2||characters.find(c=>c.id===o.characterIds[0])?.data?.name,user:ctx.name1||userName()});
+ o.loreScan=C.scanText(o,task,ctx.chat||[],continuing?C.seriesChain(records,current):null);
  el.textContent='확인 중…';
  const books=await collectLore(o,stHost.currentChat());
  const n=books.reduce((v,b)=>v+b.entries.length,0);
  const tokens=n?await stHost.tokenCounter(o.connectionId).text(JSON.stringify(books.filter(b=>b.entries.length))):0;
  if(el!==$('lore-preview'))return;
- el.innerHTML=`<b>${continuing?'이어쓰기':'새로 쓰기'} 예상 · ${n}개 · 약 ${tokens.toLocaleString()}토큰</b>${books.map(b=>`<p>${E(b.name)} · ${E(b.entries.map(e=>e.name).join(', ')||'없음')}</p>`).join('')}`;
+ el.innerHTML=`<b>${continuing?'이어쓰기':'새로 쓰기'} 예상 · ${n}개 · 약 ${tokens.toLocaleString()}토큰</b>${loreAuditDetails(o.loreAudit)}`;
 }
 function diagnosticsView(){return `<div class="stack"><p>${E(notice||'준비됐어요.')}</p><details id="error-log" ${error?'open':''}><summary>최근 오류 상세</summary><button id="copy-error">복사</button><pre id="error-text">${E(error||'오류가 없어요.')}</pre></details></div>`;}
 function displayRecord(){if(current&&translationShown&&translationPreview?.id===current.id)return {...current,content:translationPreview.content,translation:true};return current&&translationShown&&current.translationView?{...current,...current.translationView,translation:true}:current;}

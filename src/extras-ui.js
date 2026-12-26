@@ -13,6 +13,8 @@ async function sendGeneration(payload,options,kind,onText=()=>{},counter=stHost.
  const count=await counter.messages(payload.messages);if(own.aborted)throw new DOMException("중단됨","AbortError");if(count>options.inputMaxTokens)throw new Error(kind.startsWith('번역')?`번역 입력 약 ${count.toLocaleString()} 추정 토큰이 최대 ${options.inputMaxTokens.toLocaleString()} 토큰을 넘었어요. 입력 한도를 높여 주세요.`:`과거 대화를 자동으로 제외한 뒤에도 전체 입력 약 ${count.toLocaleString()} 추정 토큰이 최대 ${options.inputMaxTokens.toLocaleString()} 토큰을 넘었어요. 고정 자료나 입력 한도를 확인해 주세요.`);
  if(payload.messages.some(m=>m.content.length>490000))throw new Error('단일 메시지가 서버 전송 한도를 넘었어요. 자료를 나눠 주세요.');
  const entry=cacheRequest(payload,kind);entry.recordId=payload.recordId;
+ entry.loreAudit=payload.loreAudit;
+ entry.connectionName=connections.find(c=>c.id===payload.connectionId)?.name||'';
  if(!payload.nested&&options.streaming&&stHost.streamingSupported?.()){payload.stream=true;payload.onStream=t=>{entry.diagnostics.receivedCharacters=t.length;onText(t);};}
  entry.diagnostics={tokenizer:counter.info(),inputTokens:count,requestedMaxTokens:payload.parameters?.maxTokens,reasoningEffort:payload.parameters?.reasoningEffort??null,connectionId:payload.connectionId,model:connections.find(c=>c.id===payload.connectionId)?.model||'',responseComplete:false};
  payload.onPromptReady=info=>{if(info?.messages)entry.finalPrompt=info.messages;if(info?.books){entry.autoLore=true;entry.lore=info.books;}if(info?.history)entry.historyReport=info.history;if(info?.meta)entry.connectionMeta=info.meta;if(info?.extensions)entry.extensionReport=info.extensions;entry.sources=info?.sources;payload.onHistory?.(info?.history||null,info?.memories);cacheSave();};

@@ -8,7 +8,7 @@ function referenceDialogue(content){
   try{
    const reference=JSON.parse(content.slice(marker.length,end));
    if(Array.isArray(reference.dialogue))return {
-    rows:reference.dialogue,
+    reference,tail:content.slice(end),rows:reference.dialogue,
     make:n=>marker+JSON.stringify({...reference,dialogue:reference.dialogue.slice(n)},null,2)+content.slice(end)
    };
   }catch{}

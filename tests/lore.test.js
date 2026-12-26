@@ -34,7 +34,7 @@ test('selected entries include only chosen IDs, support disabled entries and emp
  const source=fs.readFileSync(new URL('../src/generation.js',import.meta.url),'utf8');
  const collect=new Function('get','H','lorebooks',source.slice(0,source.indexOf('/* Generation orchestration'))+'return collectLore;')(
   async()=>[{id:'0',enabled:true,content:'EXCLUDED'},{id:'1',enabled:false,content:'CHOSEN'}],{parseObject:v=>v||{},truth:x=>x===true},[{id:'Book',name:'Book'}]);
- const options={loreIds:['Book'],loreEntries:{Book:['1']}};
+ const options={loreIds:['Book'],loreEntries:{Book:['1']},loreKeywordScan:false};
  assert.deepEqual((await collect(options,{}))[0].entries,[{name:'',content:'CHOSEN'}]);
  options.loreEntries.Book=[];assert.deepEqual((await collect(options,{}))[0].entries,[]);
  options.loreIds=[];assert.deepEqual(await collect(options,{}),[]);

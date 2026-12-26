@@ -380,7 +380,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         }
         check(signal);
         if(!data?.entries)throw new Error('월드인포를 찾을 수 없어요: '+name);
-        return Object.entries(data.entries).map(([key,e])=>({...e,id:String(e.uid??key),name:e.comment||String(e.uid??key),enabled:!e.disable,content:String(e.content||'')}));
+        return Object.entries(data.entries).map(([key,e])=>({...e,id:String(e.uid??key),name:e.comment||String(e.uid??key),constant:e.constant===true||e.constant==='true',enabled:!e.disable,content:String(e.content||'')}));
     }
     const connectionService = () => get().ConnectionManagerRequestService || services.ConnectionManagerRequestService;
     function profiles() {

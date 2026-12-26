@@ -1004,3 +1004,9 @@ select{height:36px}
 .batch-form summary{padding:8px 0;cursor:pointer}
 .qr-strip>.chip{padding:6px 8px;border-radius:8px}
 .qr-scroll .chip{display:block;min-width:44px;padding:4px 6px}
+
+.lore-audit{margin:10px 0;overflow-wrap:anywhere;font-size:13px}
+.lore-audit ul{padding:0 0 0 17px;margin:6px 0}
+.lore-audit li{margin-bottom:7px}
+.lore-audit small{display:block;color:var(--accent);font-size:12px}
+.delivery .hint{color:var(--muted)}

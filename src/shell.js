@@ -193,8 +193,8 @@ function loreBody(){
  if(!s.loreIds.includes(referenceBook))referenceBook=s.loreIds[0]||'';
  const choice=(id,label,note,on)=>`<button data-lore-mode="${id}" class="row choice" aria-pressed="${on}"><span class="grow">${label}<small>${note}</small></span>${on?icon('check'):''}</button>`;
  const modes=`<div class="group">${native?choice('st','ST 설정 따르기','본편과 같은 방식으로 실리태번이 골라요.',!manual):''}
- ${choice('selected','선택한 항목 자동 활성화','체크한 항목 중 상시 항목과 키워드가 일치하는 항목을 넣어요.',manual&&s.loreKeywordScan)}
- ${choice('always','선택한 항목 항상 포함','키워드와 관계없이 체크한 항목을 모두 넣어요.',manual&&!s.loreKeywordScan)}</div>`;
+ ${choice('selected','선택한 항목 자동 활성화','파란불은 상시 포함하고 녹색불은 기본 키워드와 보조 조건이 맞을 때만 넣어요.',manual&&s.loreKeywordScan)}
+ ${choice('always','선택한 항목 항상 포함','녹색불도 키워드와 관계없이 모두 넣어요.',manual&&!s.loreKeywordScan)}</div>`;
  if(!manual)return modes+'<p class="hint">연결된 로어북과 활성화 조건은 본편 설정을 사용해요. 생성 후 프롬프트 내역에서 확인할 수 있어요.</p>';
  const count=id=>{const rows=loreEntryCache[id];if(!rows)return '…';const set=chosenIds(id);return rows.filter(e=>set.has(e.id)).length+'/'+rows.length;};
  return `<div class="stack">${modes}

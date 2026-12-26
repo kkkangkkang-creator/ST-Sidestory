@@ -1,12 +1,24 @@
 async function collectLore(options,chat,signal){
  const overrides=H.parseObject(H.parseObject(chat.metadata).entryStateOverrides);
- return Promise.all(options.loreIds.map(async lid=>{
-   const entries=await get('/lorebooks/'+encodeURIComponent(lid)+'/entries',signal);
-   return {name:lorebooks.find(l=>l.id===lid)?.name||lid,entries:entries
-    .filter(e=>options.loreEntries[lid]?options.loreEntries[lid].includes(e.id):(overrides[e.id]?.enabled??H.truth(e.enabled)))
-    .filter(e=>typeof options.loreScan!=='string'||C.loreActive(e,options.loreScan))
-    .map(e=>({name:e.comment||e.name||'',content:e.content}))};
-  }));
+ const always=options.loreKeywordScan===false;
+ const scan=typeof options.loreScan==='string'?options.loreScan:'';
+ const books=await Promise.all(options.loreIds.map(async lid=>{
+  const rows=await get('/lorebooks/'+encodeURIComponent(lid)+'/entries',signal);
+  const selected=options.loreEntries[lid],name=lorebooks.find(l=>l.id===lid)?.name||lid;
+  const candidates=rows.filter(e=>selected?selected.includes(e.id):(overrides[e.id]?.enabled??H.truth(e.enabled)));
+  const entries=[],reasons=[];
+  for(const e of candidates){
+   const match=always?{kind:'always'}:C.loreMatch(e,scan);
+   if(!match)continue;
+   const title=e.comment||e.name||'';
+   entries.push({name:title,content:e.content});
+   reasons.push({name:title,...match});
+  }
+  return {book:{name,entries},audit:{name,selected:candidates.length,reasons}};
+ }));
+ // Audit data stays out of both the prompt and saved generation settings.
+ options.loreAudit={always,books:books.map(b=>b.audit)};
+ return books.map(b=>b.book);
 }
 /* Generation orchestration shared by every work mode. */
 function checkTask(target,signal){
@@ -302,7 +314,7 @@ async function generate(action='new',quick=null,job=null){
   let historyReport=null;
   const payload={connectionId:bundle.cid,messages,parameters:useSTContext?{}:{maxTokens:options.maxTokens},
    runId,useSillyTavernContext:useSTContext,selectedLoreOnly:useSTContext&&options.loreMode==='selected',
-   lore:bundle.lore,history,auxiliaryTurns:regular?C.auxiliaryTurns(options,options.mode):[],
+   lore:bundle.lore,loreAudit:options.loreAudit,history,auxiliaryTurns:regular?C.auxiliaryTurns(options,options.mode):[],
    forceExtensions:useSTContext?[...(options.forceExtensions||[])]:undefined,presetName:useSTContext?options.stPreset||'':undefined,
    recordId:record.id,
    onHistory:(r,memories)=>{historyReport=r;if(regular&&!previous&&memories){
