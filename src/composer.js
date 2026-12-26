@@ -28,7 +28,7 @@ function inputHistoryMatchesCurrent(r){return C.matchesCharacter(r,s.characterId
 let qrDraft=null;
 function qrStrip(){
  const items=s.quickRequests.map(q=>`<button class="chip" data-qr="load" data-qr-id="${E(q.id)}" title="${E(q.request)}">${E(q.name)}</button>`).join('');
- return `<div class="qr-strip"><button class="chip" data-sheet="quick">내 QR${items?'':' ＋'}</button>${items?`<div class="qr-scroll">${items}</div>`:''}</div>`;
+ return `<div class="qr-strip"><button class="chip" data-sheet="batch">일괄 생성${batchRows.length?' '+batchRows.length:''}</button><button class="chip" data-sheet="quick">내 QR${items?'':' ＋'}</button>${items?`<div class="qr-scroll">${items}</div>`:''}</div>`;
 }
 function qrManager(){
  const rows=s.quickRequests.map((q,i)=>{
@@ -100,4 +100,101 @@ async function qrAction(action,id){
   await run('new',options);return;
  }else return;
  qrDraft=null;persist();sheet='quick';sheetBack='';render();
+}
+
+// One queue per open chat. A batch never sets the current article or follows a
+// parent. Its results stay independent and unread until the reader opens one.
+let batchRows=[],batchRun=null,batchDraft=null;
+const batchLabels={queued:'대기',running:'생성 중',done:'완료',failed:'실패',partial:'미완료',stopped:'중단'};
+function batchProgress(){
+ const run=batchRun;
+ return run?'일괄 생성 '+run.index+' / '+run.total:'일괄 생성';
+}
+function batchSheet(){
+ const waiting=batchRows.filter(x=>x.state==='queued').length;
+ const finished=batchRows.filter(x=>x.state==='done').length;
+ const draft=batchDraft||{mode:s.mode,request:s.request};
+ const card=(row,i)=>{
+  const link=row.recordId&&records.some(r=>r.id===row.recordId);
+  const retry=['failed','stopped','partial'].includes(row.state);
+  return `<li class="batch-item" data-key="task-${row.id}">
+   <span class="batch-state">${i+1} · ${E(kindLabel(row.q.mode))} · ${batchLabels[row.state]}</span>
+   <span class="batch-title">${E(row.q.name||row.q.request)}</span>
+   ${row.error?`<small class="inline-error">${E(row.error)}</small>`:''}
+   <div class="batch-actions">
+   ${link?`<button class="btn small quiet" data-open="${E(row.recordId)}">결과 보기</button>`:''}
+   ${!batchRun&&retry?`<button class="btn small quiet" data-batch="retry" data-index="${i}">다시 대기</button>`:''}
+   ${!batchRun||row.state==='queued'?`<button class="btn small quiet" data-batch="remove" data-index="${i}">${batchRun?'건너뛰기':'목록에서 빼기'}</button>`:''}
+   </div></li>`;
+ };
+ const entry=batchRun?'':`<div class="stack batch-form">
+  <div class="batch-actions">
+   <select id="batch-mode" aria-label="요청 형식">${COMPOSE_MODES.filter(k=>k!=='facet').map(k=>opt(k,kindLabel(k),draft.mode)).join('')}</select>
+   <button data-batch="add" class="btn small quiet">＋ 대기열에 추가</button>
+  </div>
+  <textarea id="batch-text" rows="3" placeholder="이번 요청을 적어 주세요.">${E(draft.request)}</textarea>
+  ${s.quickRequests.length?`<details><summary>내 QR에서 추가</summary><div class="chips">${s.quickRequests.map((q,i)=>`<button class="chip" data-batch="qr" data-index="${i}">${E(q.name)}</button>`).join('')}</div></details>`:''}
+  <p class="hint">실행할 때의 본편을 기준으로 하나씩 생성해요. 요청마다 독립된 아티클로 저장하며 실패해도 다음 요청으로 넘어가요. 채팅을 바꾸면 대기열이 비워져요.</p></div>`;
+ return [batchRun?batchProgress():'일괄 생성',`${entry}<div class="batch-actions"><b>전체 ${batchRows.length}개 · 완료 ${finished}개</b>
+  ${batchRows.length&&!batchRun?'<button class="text-btn" data-batch="clear">목록 비우기</button>':''}</div>
+  <ol class="batch-list">${batchRows.map(card).join('')}</ol>`,batchRun?
+  '<button class="btn wide danger" data-batch="stop">전체 중단</button>':
+  `<button class="btn primary wide" data-batch="start" ${busy||loading||!waiting?'disabled':''}>대기 중인 ${waiting}개 생성</button>`,'tall'];
+}
+function clearBatch(){
+ if(batchRun)batchRun.cancelled=true;
+ batchRows=[];batchDraft=null;
+}
+async function batchAction(action,index){
+ if(action==='stop'){await stop();return;}
+ if(action==='start'){await generateBatch();return;}
+ if(batchRun&&!(action==='remove'&&batchRows[index]?.state==='queued'))return;
+ if(action==='add'||action==='qr'){
+  const mode=$('batch-mode')?.value||batchDraft?.mode||s.mode;
+  const q=action==='qr'?s.quickRequests[index]:C.quickRequest({...s,mode,request:$('batch-text')?.value,preset:s.activeInstructionPresetIds[mode]});
+  if(!q?.request){$('batch-text')?.focus();say('추가할 요청을 적어 주세요.');return;}
+  batchRows.push({id:H.uuid(),q:structuredClone(q),state:'queued'});
+  if(action==='add')batchDraft={mode,request:''};
+ }else if(action==='retry'&&batchRows[index]){
+  Object.assign(batchRows[index],{state:'queued',error:''});
+ }else if(action==='remove'&&batchRows[index]){
+  batchRows.splice(index,1);
+  if(batchRun)batchRun.total--;
+ }else if(action==='clear'){
+  if(batchRows.some(x=>x.state==='queued')&&!await askConfirm('대기열 비우기','등록한 요청을 목록에서 뺄까요? 저장한 아티클은 남아요.','비우기'))return;
+  batchRows=[];
+ }
+ render();
+}
+async function generateBatch(){
+ if(busy||batchRun||loading||!chatId||chatId!==activeChat())return;
+ const jobs=batchRows.filter(row=>row.state==='queued');
+ if(!jobs.length)return;
+ const base=referenceOptions(),anchor=stHost.currentAnchor(),chat=stHost.currentChat();
+ const run=batchRun={target:chatId,total:jobs.length,index:0,cancelled:false,anchor,
+  summary:chat.metadata?.summary||'',manual:base.manualSummary,memories:undefined};
+ try{
+  for(const row of jobs){
+   if(!alive||run.cancelled||activeChat()!==run.target||chatId!==run.target)break;
+   if(!batchRows.includes(row))continue;
+   run.index++;row.state='running';row.error='';row.recordId=null;
+   try{
+    const opts=C.withQuickRequest(base,row.q);
+    const result=await generate('new',opts,{run,row});
+    if(!result)throw Error('요청을 시작하지 못했어요.');
+    row.recordId=result.id;
+    row.state=result.status==='partial'?'partial':'done';
+   }catch(e){
+    row.state=run.cancelled||e.name==='AbortError'?'stopped':'failed';
+    row.error=row.state==='failed'?String(e.message||'생성 실패'):'';
+   }
+  }
+ }finally{
+  if(batchRun===run)batchRun=null;
+  if(alive&&chatId===run.target&&activeChat()===run.target){
+   render();
+   const done=jobs.filter(r=>r.state==='done').length,failed=jobs.filter(r=>['failed','partial'].includes(r.state)).length;
+   say((run.cancelled?'일괄 생성 중단':'일괄 생성 종료')+' · 완료 '+done+'개 · 실패 또는 미완료 '+failed+'개');
+  }
+ }
 }

@@ -41,7 +41,13 @@ test('author notes follow a branch, can be muted and survive backup and relinkin
  const root=row('a'),b=row('b','a',{enabled:true,text:'B'}),c=row('c','a'),d=row('d','b'),e=row('e','d',{enabled:false,text:''}),v={...row('v','b'),action:'regenerate'};
  const rows=C.backup({kind:'st-sidestory-backup',version:2,records:[root,b,c,d,e,v]});
  assert.equal(series.notes(rows,c),'shared');assert.equal(series.notes(rows,d),'shared\n\nB');
- assert.equal(series.notes(rows,v),'shared\n\nB');assert.equal(series.notes(rows,e),'shared');
+ assert.equal(series.notes(rows,v),'shared','later changes to the original must not affect a sibling');
+ const rewrite={...v,branchNote:C.cleanNote(b.branchNote)};
+ const child=row('second-version-next','v');
+ const other=rows.map(x=>x.id==='b'?{...x,branchNote:{enabled:true,text:'LATER'}}:x.id==='v'?rewrite:x);
+ assert.equal(series.notes(other,child),'shared\n\nB');
+ assert.equal(series.notes(other,d),'shared\n\nLATER');
+ assert.equal(series.notes(rows,e),'shared');
  assert.equal(series.notes(rows,{...d,branchNote:{enabled:true,text:'override'}}),'shared\n\noverride');
  const changed=series.relink(rows,['b']);assert.equal(changed.find(x=>x.id==='d').branchNote.text,'B');
 });

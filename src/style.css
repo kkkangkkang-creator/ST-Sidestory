@@ -991,3 +991,16 @@ select{height:36px}
 .unseen{display:inline-block;width:6px;height:6px;vertical-align:middle;margin-right:3px;border-radius:50%;background:var(--accent)}
 .series-download{flex-wrap:wrap;font-size:13px}
 .series-download span{flex-basis:90px}
+
+.batch-list{display:grid;list-style:none;padding:0;margin:0;gap:10px}
+.batch-item{display:grid;gap:6px;min-width:0;border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+.batch-state{font-size:12px;color:var(--accent)}
+.batch-title{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.batch-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between;font-size:13px;min-width:0}
+.batch-actions select{flex:1;min-width:90px}
+.batch-actions button{min-height:38px}
+
+.batch-form .chip{white-space:normal;overflow-wrap:anywhere;max-width:100%;min-height:40px;padding:6px 10px;background:var(--accent-soft);color:var(--accent);border-radius:8px}
+.batch-form summary{padding:8px 0;cursor:pointer}
+.qr-strip>.chip{padding:6px 8px;border-radius:8px}
+.qr-scroll .chip{display:block;min-width:44px;padding:4px 6px}

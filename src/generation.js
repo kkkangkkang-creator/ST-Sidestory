@@ -126,7 +126,7 @@ async function collectFacetRelationshipEvidence(options,chat,target,signal,count
  return summary.length||evidence.dialogue.length?evidence:null;
 }
 
-async function generate(action='new',quick=null){
+async function generate(action='new',quick=null,job=null){
  if(busy)return;
  if(action==='facet-approve'){const source=current;await saveFacetIdentity();if(current?.id!==source?.id)return;}
  if(!chatId||chatId!==activeChat()){say('현재 채팅에서 요술봉 메뉴로 다시 열어 주세요.',true);return;}
@@ -173,11 +173,12 @@ async function generate(action='new',quick=null){
  // Series canon: which RP history a part may see. New pieces start from the chat as it is now.
  const canonMode=!previous?'start':replay?C.canonMode(previous):selectedCanon();
  const canon=canonMode==='only'?'exclude':'include';
- const anchor=!previous?(stHost.currentAnchor?.()||null):(previous.anchor||null);
- const frozen=regular&&previous&&canonMode==='start';
- const origin=regular&&previous?C.cleanOrigin(previous.origin)||{manual:previous.settings?.manualSummary||'',summary:'',memories:[]}:null;
+ const anchor=job?job.run.anchor:!previous?(stHost.currentAnchor?.()||null):(previous.anchor||null);
+ const frozen=!!job||!!(regular&&previous&&canonMode==='start');
+ const origin=job?{summary:job.run.summary,manual:job.run.manual,memories:job.run.memories}:regular&&previous?C.cleanOrigin(previous.origin)||{manual:previous.settings?.manualSummary||'',summary:'',memories:[]}:null;
  const cut=frozen?stHost.resolveAnchor?.(anchor):null;
  const missing=frozen&&(!Number.isInteger(cut)||cut<0);
+ if(job&&missing&&anchor)throw Error('일괄 생성 시작 시점의 본편 메시지가 사라졌어요.');
  const priorChain=!regular?null:action==='continue'||action==='revise'?C.seriesChain(records,previous):action==='regenerate'&&baseAction!=='new'?C.seriesChain(records,parent):null;
  if(regular){
   if(frozen||canonMode==='only'){
@@ -192,7 +193,7 @@ async function generate(action='new',quick=null){
  // Directly chosen lore: constant entries always, keyword entries only when the request or the last few messages mention them.
  const manualLore=options.loreMode==='selected'||(options.connectionId&&options.connectionId!=='st-current')||options.mode==='facet';
  if(manualLore)options.loreScan=C.scanText(options,task,SillyTavern.getContext().chat||[],priorChain);
- busy=true;busyTask='generation';editing=false;page='create';mobilePane='result';
+ busy=true;busyTask='generation';if(!job){editing=false;page='create';mobilePane='result';}
  controller=new AbortController();const signal=controller.signal;runId=H.uuid();let partial='';
  const record={
   id:action==='facet-replan'?previous.id:H.uuid(),mode:options.mode,
@@ -212,7 +213,7 @@ async function generate(action='new',quick=null){
   checkTask(target,signal);record.chatName=bundle.chat.name||'';
   if(regular){
    record.seriesNote=previous?.seriesNote||null;
-   if(previous&&!previous.seriesId&&action!=='continue')record.branchNote=previous.branchNote||null;
+   if(previous&&action!=='continue')record.branchNote=C.cleanNote(previous.branchNote);
    const note=SideSeries.notes(records,previous);
    if(note){
     const ctx=SillyTavern.getContext();
@@ -220,7 +221,7 @@ async function generate(action='new',quick=null){
     // Only the request uses the live note. Never freeze it in reusable settings.
     options.notes=[options.notes,text].filter(Boolean).join('\n\n');
    }
-   record.origin=origin||C.cleanOrigin({summary:bundle.chat.metadata?.summary,manual:options.manualSummary});
+   record.origin=C.cleanOrigin(origin)||C.cleanOrigin({summary:bundle.chat.metadata?.summary,manual:options.manualSummary});
    if(bundle.cid==='st-current')record.settings.stPreset=options.stPreset||stHost.currentPresetName?.()||'';
   }
   if(options.mode==='facet'&&!useApprovedFacetPlan){
@@ -283,7 +284,7 @@ async function generate(action='new',quick=null){
    record.inputTokens=useSTContext?undefined:fitted.tokens;
   }
   messages=fitted.messages;
-  if(options.mode!=='facet')say(useSTContext?(options.loreMode==='selected'?'실리태번 현재 프롬프트 · 직접 선택한 로어북 엔트리 사용':'실리태번 현재 프롬프트 · 캐릭터/월드인포/채팅 컨텍스트 사용'):describe(bundle.ctx));
+  if(!job&&options.mode!=='facet')say(useSTContext?(options.loreMode==='selected'?'실리태번 현재 프롬프트 · 직접 선택한 로어북 엔트리 사용':'실리태번 현재 프롬프트 · 캐릭터/월드인포/채팅 컨텍스트 사용'):describe(bundle.ctx));
   record.tokenizer=bundle.counter.info();checkTask(target,signal);
   const conv=native;
   const history=useSTContext?{
@@ -304,7 +305,10 @@ async function generate(action='new',quick=null){
    lore:bundle.lore,history,auxiliaryTurns:regular?C.auxiliaryTurns(options,options.mode):[],
    forceExtensions:useSTContext?[...(options.forceExtensions||[])]:undefined,presetName:useSTContext?options.stPreset||'':undefined,
    recordId:record.id,
-   onHistory:(r,memories)=>{historyReport=r;if(regular&&!previous&&memories)record.origin.memories=memories;}};
+   onHistory:(r,memories)=>{historyReport=r;if(regular&&!previous&&memories){
+    record.origin.memories=memories;
+    if(job&&job.run.memories===undefined)job.run.memories=structuredClone(memories);
+   }}};
   record.content=await sendGeneration(payload,options,options.mode==='facet'?'다면 · AU 프로필 작성':action,t=>{partial=t;showLive(t);},bundle.counter);
   record.content=C.stripReasoning(record.content,options.reasoningBlocks);
   if(C.RECAP_MODES.has(record.mode)){const split=C.splitRecap(record.content);record.content=split.content;if(split.recap)record.recap=split.recap;}
@@ -314,22 +318,24 @@ async function generate(action='new',quick=null){
   let partialVisual=false;
   if(record.mode==='visual'){const v=C.visual(record.content);record.title=v.title||record.title;partialVisual=v.partial;}
   record.status=partialVisual?'partial':'complete';await saveGenerated(record,previous);
+  if(job)return record;
   const anchorLost=missing||historyReport?.anchor==='missing';
   if(showCompletedResult(record,false,target,signal))say(anchorLost?'기준 메시지가 없어 본편 대화를 제외하고 완성했어요.':partialVisual?'HTML이 출력 중간에서 끝났어요. 받은 범위까지 자동 복구해 표시하고 저장했어요.':'완성했어요. 아티클 화면으로 이동했어요.');
  }catch(e){
   record.content=record.content||partial;
   if(record.content)record.content=C.stripReasoning(record.content,options.reasoningBlocks);
   if(C.RECAP_MODES.has(record.mode)&&record.content){const split=C.splitRecap(record.content);record.content=split.content;if(split.recap)record.recap=split.recap;}
-  const keepView=viewEpoch===viewEpochAtStart&&(current?.id||null)===viewIdAtStart;
+  const keepView=!job&&viewEpoch===viewEpochAtStart&&(current?.id||null)===viewIdAtStart;
   if(record.content){
    if(keepView)current=record;
-   try{await saveGenerated(record,previous);}catch(saveError){say('저장 실패: '+saveError.message+' · 원문을 파일로 내보내 주세요.\n'+(e.message||'생성 실패'),true);return;}
+   try{await saveGenerated(record,previous);if(job)job.row.recordId=record.id;}catch(saveError){if(job)throw saveError;say('저장 실패: '+saveError.message+' · 원문을 파일로 내보내 주세요.\n'+(e.message||'생성 실패'),true);return;}
   }else if(keepView)current=before;
+  if(job)throw e;
   say(e.name==='AbortError'?'결과 수신을 중단했어요. API 처리는 서버에서 계속될 수 있어요.':e.message,true);
  }finally{
   const keepView=viewEpoch===viewEpochAtStart&&((current?.id||null)===viewIdAtStart||current?.id===record.id);
   busy=false;busyTask='';controller=null;runId='';
-  if(keepView)raw=false;
-  if(alive)render();
+  if(!job&&keepView)raw=false;
+  if(alive&&!job)render();
  }
 }

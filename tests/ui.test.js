@@ -118,6 +118,36 @@ test('full UI with ST adapter: initialize, select references, generate, archive,
  filter('translated','yes');assert(!$('.entries [data-open="'+resumed+'"]'));
  click('[data-reset-library]');click('.sheet-head [data-sheet-close]');assert($('[data-resume]'));
  await openCompose();assert.equal($('#request').value,'UNSENT');click('.qr-scroll [data-qr=load]');assert.equal($('#request').value,'{{char}} and {{user}}');
+ // Batch generation is sequential. Adding RP messages while it runs must not
+ // move the cutoff, and one failed request must not prevent later articles.
+ click('[data-sheet=batch]');
+ type('#batch-text','TASK ONE');click('[data-batch=add]');
+ type('#batch-text','TASK TWO');click('[data-batch=add]');
+ click('[data-batch=qr]');
+ assert($('[data-batch=start]').textContent.includes('3개'));
+ const countBefore=records.size,issued=[];let inFlight=0;
+ c.generateQuietPrompt=async()=>{
+  assert.equal(inFlight++,0);
+  try{
+   const copy=structuredClone(c.chat);await globalThis.sideStoryGenerateInterceptor(copy,0,()=>{},'quiet');
+   const rows=copy.map(m=>({role:m.is_user?'user':'assistant',content:m.mes}));
+   await events.get('ready')({chat:rows});issued.push(rows.map(m=>m.content).join('\n'));
+   if(issued.length===1){c.chat.push({name:'A',mes:'AFTER BATCH START',send_date:6});c.chatMetadata.summary='TIME THREE';}
+   if(issued.length===2)throw Error('mock error');
+   return 'BATCH ARTICLE '+issued.length;
+  }finally{inFlight--;}
+ };
+ click('[data-batch=start]');await wait(()=>$('[data-batch=retry]')&&issued.length===3);
+ assert.equal(records.size,countBefore+2);assert(issued[0].includes('TASK ONE'));assert(issued[1].includes('TASK TWO'));assert(issued[2].includes('Alice and Pat'));
+ for(const prompt of issued){assert(!prompt.includes('BATCH ARTICLE'));assert(!prompt.includes('AFTER BATCH START'));assert(prompt.includes('TIME TWO'));assert(!prompt.includes('TIME THREE'));assert(!prompt.includes('SHARED_NOTE'));}
+ for(const row of [...records.values()].slice(-2)){assert.equal(row.seriesId,null);assert.equal(row.parentId,null);assert.equal(row.anchor.sendDate,'5');assert(!row.translationView);}
+ click('[data-batch=retry]');click('[data-batch=start]');await wait(()=>issued.length===4&&$('[data-batch=clear]'));
+ assert(issued[3].includes('TASK TWO'));assert(issued[3].includes('TIME THREE'));
+ click('[data-batch=clear]');click('[data-batch=qr]');click('[data-batch=qr]');
+ let release,starts=0;c.generateQuietPrompt=()=>{starts++;return new Promise(r=>release=r);};
+ click('[data-batch=start]');await wait(()=>release);click('[data-batch=stop]');await wait(()=>$('[data-batch=retry]'));
+ release('should not be saved');await new Promise(r=>setTimeout(r,20));assert.equal(starts,1);assert.equal(records.size,countBefore+3);
+ click('.sheet-head [data-sheet-close]');
  click('[data-sheet=quick]');click('[data-qr=edit]');click('[data-qr=delete]');click('#side-dialog-confirm');await wait(()=>!$('.qr-item')&&!$('.qr-scroll'));
  h.cleanup();await new Promise(r=>setTimeout(r,5));assert(saved);assert.equal(document.querySelector('#st-sidestory-root'),null);assert.equal(document.querySelector('#side-story-wand'),null);
 });

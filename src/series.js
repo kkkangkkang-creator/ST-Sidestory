@@ -2,8 +2,11 @@ const SideSeries=(()=>{
  function branchNote(rows,r,skipSelf=false){
   if(!r)return null;
   const byId=new Map(rows.map(x=>[x.id,x])),seen=new Set();
-  for(let x=skipSelf?byId.get(r.parentId):r;x&&!seen.has(x.id)&&x.seriesId===r.seriesId&&x.chatId===r.chatId;x=byId.get(x.parentId)){
-   if(x.branchNote)return x;
+  let skip=skipSelf;
+  for(let x=r;x&&!seen.has(x.id)&&x.seriesId===r.seriesId&&x.chatId===r.chatId;x=byId.get(x.parentId)){
+   if(!skip&&x.branchNote)return x;
+   // Rewrites point at a version of the same part, not the previous part.
+   skip=['regenerate','revise','edit'].includes(x.action);
    seen.add(x.id);
   }
   return null;
@@ -51,6 +54,7 @@ async function deleteRecords(ids){
  const removed=new Set(ids),series=current&&removed.has(current.id)?current.seriesId:null,stay=series?records.filter(r=>r.seriesId===series&&!removed.has(r.id)).map(r=>r.id):[],updates=SideSeries.relink(records,ids);
  await dbOp('deleteMany',ids);if(updates.length)await dbOp('batch',updates);
  const changed=new Map(updates.map(r=>[r.id,r]));records=records.filter(r=>!removed.has(r.id)).map(r=>changed.get(r.id)||r);
+ if(removed.has(trackedReader?.id))untrackReader();
  for(const id of ids){temporaryByRecord.delete(id);saveMark(id,null);}for(const [mode,r] of workResults)if(removed.has(r.id))workResults.delete(mode);if(removed.has(archiveEditId))archiveEditId=null;for(const id of ids)archiveSelection.delete(id);
  if(current&&removed.has(current.id)){const left=records.filter(r=>stay.includes(r.id)).sort((a,b)=>b.createdAt-a.createdAt)[0];current=left?latestVersion(left):null;if(!current&&page==='create')page='stories';}
  else if(current)current=changed.get(current.id)||current;
@@ -122,8 +126,8 @@ function synopsisBox(){const root=seriesRoot(current),d=root?.seriesDigest;
 async function saveDigest(clear=false){const root=seriesRoot(current);if(!root?.seriesDigest)return;const base=records.find(r=>r.id===root.id)||root,next=clear?{...base,seriesDigest:undefined}:{...base,seriesDigest:{...base.seriesDigest,text:String($('digest-text')?.value||'').trim().slice(0,40000)}};
  if(!clear&&!next.seriesDigest.text)return;await save(next);if(current?.id===next.id)current=next;render();say(clear?'줄거리를 지웠어요. 다음 이어쓰기 때 새로 만들어요.':'줄거리를 저장했어요.');}
 
-// A branch note is attached to the article where it was set. Only descendants
-// of that exact version can inherit it, including rewrites of that version.
+// A local note follows continuations. A new version copies the local note once
+// so subsequent edits to the original cannot redirect its sibling's storyline.
 function noteEditor(){
  const r=current,branch=SideSeries.branchNote(records,r,true),source=branch?.branchNote;
  const editor=(key,label,note,hint)=>`<section class="stack">
