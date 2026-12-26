@@ -50,8 +50,8 @@ function parseTranslation(raw,items){let data;try{data=JSON.parse(raw.trim().rep
   if(h)out.push(`본편 대화: ${h.before}개 → ${h.after}개${h.anchor?' · 기준점 '+h.anchor:''}${h.appended?' · 이전 아티클 메시지 '+h.appended+'개 추가':''}`);
   out.push(`메시지 ${rows.length}개`);
   let sideAt=-1;
-  rows.forEach((row,i)=>{const body=text(row),has=body.includes('<SIDESTORY>');if(has)sideAt=i;const tags=structureTags(body).filter(x=>x!=='sidestory');out.push(`#${i+1} ${row?.role||'?'} · ${n(body.length)}자${has?' · ★SIDESTORY':''}${tags.length?' · 태그: '+tags.slice(0,15).join(', '):''}`);});
-  if(sideAt>=0&&sideAt<rows.length-1)out.push(`주의: SIDESTORY 뒤에 메시지 ${rows.length-1-sideAt}개가 더 있어요.`);
+  rows.forEach((row,i)=>{const body=text(row),has=Number.isInteger(h?.inputIndex)?i===h.inputIndex:body.includes('<SIDESTORY>');if(has)sideAt=i;const tags=structureTags(body).filter(x=>x!=='sidestory');out.push(`#${i+1} ${row?.role||'?'} · ${n(body.length)}자${has?' · ★SIDESTORY':''}${tags.length?' · 태그: '+tags.slice(0,15).join(', '):''}`);});
+  if(!Number.isInteger(h?.inputIndex)&&sideAt>=0&&sideAt<rows.length-1)out.push(`주의: SIDESTORY 뒤에 메시지 ${rows.length-1-sideAt}개가 더 있어요.`);
   if(rows.length&&sideAt<0)out.push('주의: 최종 프롬프트에서 SIDESTORY를 찾지 못했어요.');
   if(m.historyRestored)out.push('메모: 프롬프트에 본편 대화가 빠져 있어서 받은 대화 '+m.historyRestored+'개를 요청 바로 앞에 다시 넣었어요.');
   if(m.reinserted)out.push('메모: 프롬프트를 받았을 때 요청이 빠져 있어서 마지막 user 메시지로 다시 붙였어요. 컨텍스트 한도가 모자라 ST가 뒤쪽 프롬프트를 버렸을 가능성이 커요.');

@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createSTHost} from '../src/st-host.js';
+const source=['replacement','facet','core'].map(name=>fs.readFileSync(new URL('../src/'+name+'.js',import.meta.url),'utf8')).join('\n');
+const C=new Function(source+';return SideCore;')();
+test('ST places the QR at the end of its own history slot with no change to preset, live chat or post-history order',async()=>{
+ const handlers=new Map(),chat=[{name:'A',mes:'DIALOGUE'}];
+ const preset={openai_max_context:4096,openai_max_tokens:512},snapshot=structuredClone({chat,preset});
+ const c={mainApi:'openai',chat,chatCompletionSettings:preset,eventTypes:{CHAT_COMPLETION_PROMPT_READY:'ready',WORLD_INFO_ACTIVATED:'active'},
+  eventSource:{on:(k,f)=>handlers.set(k,f),removeListener:k=>handlers.delete(k)},name1:'U',name2:'A',
+  generateQuietPrompt:async a=>{
+   assert.equal(a.quietPrompt,'');assert.equal(a.responseLength,undefined);
+   const local=structuredClone(c.chat);await globalThis.sideStoryGenerateInterceptor(local,4096,()=>{},'quiet');
+   const rows=local.map(m=>({role:m.is_user?'user':'assistant',content:m.mes}));
+   handlers.get('active')([{world:'Book',comment:'World'}]);
+   await handlers.get('ready')({chat:[{role:'system',content:'PRE'},...rows,{role:'system',content:'POST'}]});return 'DONE';
+  }};
+ const h=createSTHost({context:()=>c});
+ let info,summaryCalls=0;
+ const history={input:'MY QR',manual:'MANUAL',summary:'SAVED',append:[{role:'assistant',content:'[Article 1]\nBODY'}],recaps:['RECAP'],summarize(){summaryCalls++;}};
+ const payload={history,useSillyTavernContext:true,onPromptReady:i=>info=i};
+ await h.generate(payload);
+ assert.deepEqual(info.messages.map(m=>m.content),['PRE','DIALOGUE','[Chat summary]\nSAVED','[Article 1]\nBODY','[Summary]\nMANUAL','MY QR','POST']);
+ assert.equal(info.messages[info.history.inputIndex].role,'user');assert.equal(summaryCalls,0);
+ assert.deepEqual(info.books,[{name:'Book',entries:['World']}]);assert.deepEqual({chat,preset},snapshot);
+ await h.generate({...payload,history:{...history,exclude:true}});
+ assert(!info.messages.some(m=>m.content==='DIALOGUE'));assert.equal(handlers.size,0);h.cleanup();
+});
+test('regenerating a regenerated continuation never advances to the next part',()=>{
+ const rows=[{id:'1',action:'new'},{id:'2',action:'continue',parentId:'1'},{id:'3',action:'regenerate',parentId:'2'},{id:'4',action:'regenerate',parentId:'3'}];
+ assert.equal(C.generationSource(rows,rows[3]).id,'2');
+ const chain=[{content:'KEY'}];
+ assert.equal(C.scanText({loreKeywordScan:true,loreScanDepth:1},'request',[{mes:'other'}],chain),'request\nKEY');
+});
+test('zero means request only, hidden dialogue does not shift the anchor, all selected books survive',()=>{
+ const opts=C.settings({loreScanDepth:0,loreIds:Array.from({length:18},(_,i)=>String(i))});
+ assert.equal(opts.loreIds.length,18);
+ const chat=[{mes:'hidden',is_system:true},{mes:'KEY'},{mes:'future'}];
+ for(const chain of [null,[{content:'KEY'}]])assert.equal(C.scanText(opts,'task',chat,chain),'task');
+ assert.equal(C.scanText({...opts,loreScanDepth:3,historyCutoff:1},'task',chat,null),'task\nKEY');
+ assert.equal(C.scanText({...opts,loreScanDepth:3,referenceMode:'summary'},'task',chat,null),'task');
+});
+test('partial translation progress and regeneration survive backup',()=>{
+ const partial={total:2,missing:[1]},record={id:'1',title:'T',content:'text',mode:'story',action:'regenerate',baseAction:'continue',translationView:{content:'partial',partial},translationRecovery:{source:'text',chunks:[[],[]],completed:[0],responses:['done',null]}};
+ const [copy]=C.backup({kind:'st-sidestory-backup',version:2,records:[record]});
+ assert.deepEqual(copy.translationView.partial,partial);assert.equal(copy.baseAction,'continue');assert.deepEqual(copy.translationRecovery.completed,[0]);
+});

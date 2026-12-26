@@ -33,7 +33,7 @@ test('continue sheet voice options, reader navigation, multi-part chat and theme
  globalThis.indexedDB={open(){const r={};setTimeout(()=>{r.result=db;r.onsuccess?.();},0);return r;}};
  const calls=[],events=new Map();let finishGeneration,payload;
  const c={chatId:'current',characterId:0,groupId:null,characters:[{avatar:'a.png',name:'A',data:{name:'A',description:''}}],chat:[{name:'A',mes:'HELLO',is_user:false}],chatMetadata:{},powerUserSettings:{personas:{'u.png':'U'},persona_descriptions:{}},name1:'U',mainApi:'openai',extensionSettings:{st_sidestory:{mode:'speak',speakAsker:'user'}},saveSettingsDebounced(){},
-  generateQuietPrompt:async p=>{calls.push(p);return new Promise(resolve=>finishGeneration=resolve);},getTokenCountAsync:async t=>Math.ceil(t.length/3),getTokenizerModel:()=>'m',eventTypes:{CHAT_CHANGED:'chat',WORLDINFO_ENTRIES_LOADED:'lore'},eventSource:{on(k,f){events.set(k,f);},removeListener(k){events.delete(k);}},
+  generateQuietPrompt:async p=>{const chat=[];await globalThis.sideStoryGenerateInterceptor(chat,0,()=>{},'quiet');calls.push(chat.at(-1).mes);return new Promise(resolve=>finishGeneration=resolve);},getTokenCountAsync:async t=>Math.ceil(t.length/3),getTokenizerModel:()=>'m',eventTypes:{CHAT_CHANGED:'chat',WORLDINFO_ENTRIES_LOADED:'lore'},eventSource:{on(k,f){events.set(k,f);},removeListener(k){events.delete(k);}},
   getRequestHeaders:()=>({}),saveChat:async()=>{},selectCharacterById:async()=>{},openCharacterChat:async()=>{}};
  globalThis.SillyTavern={getContext:()=>c};
  const h=createSTHost({context:()=>c,world:{world_names:[],selected_world_info:[],loadWorldInfo:async()=>({entries:{}})},fetcher:async(url,args)=>{payload=JSON.parse(args.body);return {ok:true,json:async()=>({ok:true})};}});
@@ -55,7 +55,7 @@ test('continue sheet voice options, reader navigation, multi-part chat and theme
  click('[data-continuation-mode=write]');assert($('[data-continue-knob=writeHonesty]'));assert.equal($('[data-continue-knob=speakAsker]'),null);
  click('[data-continuation-mode=speak]');assert.equal($('[data-continue-knob=speakAsker]').value,'author');click('[data-sheet-close=done]');
  finishGeneration=null;$('#followup').value='두 번째';click('#continue');await wait(()=>finishGeneration);
- assert(calls.at(-1).quietPrompt.includes(C.askerLine(C.settings({speakAsker:'author'}))));
+ assert(calls.at(-1).includes(C.askerLine(C.settings({mode:'speak',speakAsker:'author'}))));
  finishGeneration('SECOND_ANSWER');await wait(()=>records.size===2&&idle());
  const second=[...records.values()].find(r=>r.content==='SECOND_ANSWER');assert.equal(second.settings.speakAsker,'author');assert.equal(second.settings.showInnerThoughts,true);
  await new Promise(r=>setTimeout(r,350));assert.equal(c.extensionSettings.st_sidestory.speakAsker,'user','composer settings stay as they were');assert.equal(c.extensionSettings.st_sidestory.showInnerThoughts,false);

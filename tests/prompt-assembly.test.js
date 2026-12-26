@@ -45,7 +45,7 @@ test('blank optional inputs disappear in raw and current-ST-preset requests',()=
   assert(!text.includes('Maintain this tone'));assert(!text.includes('Follow these additional requirements'));
   assert(text.includes(C.SIDE_LENGTH.short));assert(text.includes('ASK'));
  }
- assert(C.contextualPrompt(s,'ASK').includes('MANUAL'));
+ assert(!C.contextualPrompt(s,'ASK').includes('MANUAL'));
 });
 
 test('revision 11 custom AU instructions migrate once while protected inputs remain complete',()=>{

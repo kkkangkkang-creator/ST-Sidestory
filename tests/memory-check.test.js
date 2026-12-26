@@ -52,7 +52,7 @@ test('the reference sheet links to the check, which lists registered texts, the 
  const {c,handlers}=stContext();const events=new Map();
  Object.assign(c,{chatId:'current',characterId:0,groupId:null,characters:[{avatar:'a.png',name:'A',data:{name:'A',description:''}}],chatMetadata:{},powerUserSettings:{personas:{'u.png':'U'},persona_descriptions:{}},mainApi:'openai',extensionSettings:{st_sidestory:{mode:'story',scope:'40'}},saveSettingsDebounced(){},getTokenCountAsync:async t=>Math.ceil(t.length/3),getTokenizerModel:()=>'m',eventTypes:{CHAT_CHANGED:'chat',WORLDINFO_ENTRIES_LOADED:'lore',CHAT_COMPLETION_PROMPT_READY:'ready'},
   eventSource:{on(k,f){(k==='ready'?handlers:events).set(k,f);},removeListener(k){(k==='ready'?handlers:events).delete(k);}},
-  generateQuietPrompt:async a=>{const chat=c.chat.map(m=>({...m}));await globalThis.sideStoryGenerateInterceptor(chat,0,()=>{},'quiet');handlers.get('ready')?.({chat:[{role:'system',content:ELEPHANT},...chat.map(m=>({role:'assistant',content:m.mes})),{role:'system',content:a.quietPrompt}],dryRun:false});return 'STORY';}});
+  generateQuietPrompt:async a=>{const chat=c.chat.map(m=>({...m}));await globalThis.sideStoryGenerateInterceptor(chat,0,()=>{},'quiet');await handlers.get('ready')?.({chat:[{role:'system',content:ELEPHANT},...chat.map(m=>({role:m.is_user?'user':'assistant',content:m.mes})),{role:'system',content:a.quietPrompt}],dryRun:false});return 'STORY';}});
  globalThis.SillyTavern={getContext:()=>c};
  const h=createSTHost({context:()=>c,world:{world_names:[],selected_world_info:[],loadWorldInfo:async()=>({entries:{}})}});
  const code=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8').split('await (async function(stHost){\n')[1].split('\n})(hostAdapter);')[0];
@@ -63,7 +63,9 @@ test('the reference sheet links to the check, which lists registered texts, the 
  document.querySelector('#side-story-wand').dispatchEvent(new window.Event('click',{bubbles:true}));await wait(()=>$('.nav-new'));
  click('.nav-new');await wait(()=>$('#generate')&&!$('#generate').disabled);
  click('#open-references');assert.equal($('[data-setting=includeSummary]'),null,'the switch that did nothing on the ST connection is gone');
- click('[data-scope-mode=recent]');click('[data-scope-quick="20"]');await wait(()=>c.extensionSettings.st_sidestory.scope==='20');assert.equal($('[data-scope-quick="20"]').getAttribute('aria-pressed'),'true');
+ assert.equal($('[data-scope-quick]'),null);
+ click('[data-reference-mode=summary]');assert.equal($('[data-reference-mode=summary]').getAttribute('aria-pressed'),'true');
+ click('[data-reference-mode=both]');
  click('[data-sheet=memory-check]');assert.match($('.sheet').textContent,/코끼리를 생각하지마 · 장기기억/);assert.match($('.sheet').textContent,/아직 확인 전/);
  const force=$('[data-force-ext=memoria_ledger]');force.checked=true;force.dispatchEvent(new window.Event('input',{bubbles:true}));
  await wait(()=>c.extensionSettings.st_sidestory.forceExtensions?.includes('memoria_ledger'));
