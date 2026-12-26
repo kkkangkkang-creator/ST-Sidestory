@@ -36,3 +36,26 @@ test('PNG choice hides or expands inner thoughts during capture and restores the
  await make(false,false)();assert.equal(inner.open,false);assert.equal(inner.getAttribute('style'),null);
  await assert.rejects(make(true,true)(),/capture failed/);assert.equal(inner.open,false);assert.equal(inner.getAttribute('style'),null);assert.equal(document.getElementById('save-image').disabled,false);
 });
+test('author notes follow a branch, can be muted and survive backup and relinking',()=>{
+ const row=(id,parentId,note)=>({id,parentId,title:'t',mode:'story',content:'body',chatId:'chat',seriesId:'s',action:parentId?'continue':'new',seriesNote:{enabled:true,text:'shared'},branchNote:note});
+ const root=row('a'),b=row('b','a',{enabled:true,text:'B'}),c=row('c','a'),d=row('d','b'),e=row('e','d',{enabled:false,text:''}),v={...row('v','b'),action:'regenerate'};
+ const rows=C.backup({kind:'st-sidestory-backup',version:2,records:[root,b,c,d,e,v]});
+ assert.equal(series.notes(rows,c),'shared');assert.equal(series.notes(rows,d),'shared\n\nB');
+ assert.equal(series.notes(rows,v),'shared','later changes to the original must not affect a sibling');
+ const rewrite={...v,branchNote:C.cleanNote(b.branchNote)};
+ const child=row('second-version-next','v');
+ const other=rows.map(x=>x.id==='b'?{...x,branchNote:{enabled:true,text:'LATER'}}:x.id==='v'?rewrite:x);
+ assert.equal(series.notes(other,child),'shared\n\nB');
+ assert.equal(series.notes(other,d),'shared\n\nLATER');
+ assert.equal(series.notes(rows,e),'shared');
+ assert.equal(series.notes(rows,{...d,branchNote:{enabled:true,text:'override'}}),'shared\n\noverride');
+ const changed=series.relink(rows,['b']);assert.equal(changed.find(x=>x.id==='d').branchNote.text,'B');
+});
+test('series TXT and Markdown export every branch once, with links and safe HTML text',()=>{
+ const exportDoc=new Function('C','kindLabel',read('series.js')+';return seriesDocument;')(C,m=>m);
+ const rows=[{id:'root',title:'First',mode:'story',content:'START'},{id:'a',parentId:'root',action:'continue',mode:'story',title:'A',content:'LEFT'},
+  {id:'b',parentId:'root',action:'continue',mode:'visual',title:'B',content:'<p>RIGHT</p><script>REMOVE</script>'}];
+ for(const fmt of ['txt','md']){
+  const doc=exportDoc(rows,fmt);assert.equal(doc.split('START').length,2);assert(doc.includes('LEFT'));assert(doc.includes('RIGHT'));assert(!doc.includes('REMOVE'));assert.equal(doc.split('#1에서 이어쓰기').length,3);
+ }
+});

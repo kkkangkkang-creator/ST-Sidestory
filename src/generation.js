@@ -29,6 +29,7 @@ async function collect(options,target,signal,{inspect=false,approvedFacetPlan=fa
  checkTask(target,signal);
  if(!target)throw new Error('현재 열린 채팅에서 다시 시작해 주세요.');
  const chat=await get('/chats/'+encodeURIComponent(target),signal);
+ if(options.originOverride)chat.metadata={...H.parseObject(chat.metadata),summary:options.originOverride.summary};
  const cid=options.connectionId||chat.connectionId||connections.find(c=>H.truth(c.isDefault))?.id;
  if(!cid)throw new Error('실리태번의 API 연결을 설정해 주세요.');
  const counter=stHost.tokenCounter(cid);
@@ -125,14 +126,15 @@ async function collectFacetRelationshipEvidence(options,chat,target,signal,count
  return summary.length||evidence.dialogue.length?evidence:null;
 }
 
-async function generate(action='new'){
+async function generate(action='new',quick=null,job=null){
  if(busy)return;
  if(action==='facet-approve'){const source=current;await saveFacetIdentity();if(current?.id!==source?.id)return;}
  if(!chatId||chatId!==activeChat()){say('현재 채팅에서 요술봉 메뉴로 다시 열어 주세요.',true);return;}
  const extract=action==='facet-extract',target=chatId,previous=action==='new'||extract?null:current;
  if(action!=='new'&&!extract&&!previous)return;
  const viewIdAtStart=current?.id||null,viewEpochAtStart=viewEpoch,before=current;
- const options=referenceOptions();if(extract){options.mode='facet';options.facet.target=s.facetIdentityTarget;options.facet.relation=s.facetIdentityRelation;}
+ const replay=['regenerate','revise'].includes(action)&&previous?.mode!=='facet'&&rewriteSettings==='saved'&&previous?.settings;
+ const options=quick||(replay?C.replaySettings(previous):referenceOptions());if(extract){options.mode='facet';options.facet.target=s.facetIdentityTarget;options.facet.relation=s.facetIdentityRelation;}
  if(previous)options.mode=action==='continue'&&(continuationMode in C.MODES)?continuationMode:previous.mode;
  if(action==='continue'){const knobs=continueKnobValues(options.mode);if(knobs)for(const k of CONTINUE_KNOBS[options.mode==='think'?'speak':options.mode])options[k]=knobs[k];}
  if(action==='continue'&&(previous?.mode==='facet'||options.mode==='facet')){say('다면은 이어쓰기를 지원하지 않아요. 수정 요청을 사용해 주세요.');return;}
@@ -151,37 +153,55 @@ async function generate(action='new'){
   if(baseAction!=='new'&&!parent)baseAction='new';
  }
  const legacyInstruction=r=>r?.instruction??(r?.action==='continue'?r.title:r?.request);
- const task=extract?'원본 핵심정보 추출':action==='new'?(options.mode==='facet'?options.facet.au.trim():s.request.trim()):regular&&action==='regenerate'?(legacyInstruction(previous?.action==='regenerate'?previous:source)||legacyInstruction(source)||'')+(rewriteNote.trim()?'\n\n추가로 반영할 점: '+rewriteNote.trim():''):['regenerate','facet-replan','facet-approve'].includes(action)?previous.request:
+ let task=extract?'원본 핵심정보 추출':action==='new'?(options.mode==='facet'?options.facet.au.trim():options.request.trim()):regular&&action==='regenerate'?(legacyInstruction(previous?.action==='regenerate'?previous:source)||legacyInstruction(source)||'')+(rewriteNote.trim()?'\n\n추가로 반영할 점: '+rewriteNote.trim():''):['regenerate','facet-replan','facet-approve'].includes(action)?previous.request:
   followupText(action)||(action==='continue'?'앞의 결과를 바탕으로 다음 내용을 이어서 작성해줘.':'요청한 내용을 유지하면서 완전한 결과로 다시 만들어줘.');
  if(!task){say('보고 싶은 내용을 한 줄 적어 주세요.');$('request')?.focus();return;}
  if(previous&&previous.chatId!==target){say('다른 채팅에서 만든 아티클은 이 채팅에서 이어 쓸 수 없어요.',true);return;}
  if(options.mode==='think'){say('이전 생각하기 기록은 읽기와 저장만 지원해요.');return;}
- if(action==='new'&&options.mode!=='facet'){C.rememberInput(s,task,{chatId:target,characterIds:s.characterIds});persist();}
+ if(action==='new'&&options.mode!=='facet'){const history=quick?{...quick,inputHistory:s.inputHistory}:s;
+  C.rememberInput(history,task,{chatId:target,characterIds:s.characterIds});s.inputHistory=history.inputHistory;persist();}
+ if(regular){
+  const ctx=SillyTavern.getContext(),names={char:ctx.name2||characters.find(c=>c.id===options.characterIds[0])?.data?.name,user:ctx.name1||userName()};
+  task=C.expandNames(task,names);
+  for(const key of ['tone','notes'])options[key]=C.expandNames(options[key],names);
+ }
  let selectedIdentity=null;
  if(options.mode==='facet'&&action==='new'){
   try{selectedIdentity=facetSourcePlan(options.facet.target,options.facet.relation);}
   catch(e){s.facetIdentityTarget=options.facet.target;switchFacetWorkspace('identity');say(e.message,true);return;}
  }
  // Series canon: which RP history a part may see. New pieces start from the chat as it is now.
- const canon=action==='continue'?(continueCanonValue()?'include':'exclude'):(previous?.canon||'include');
- const anchor=action==='new'?(stHost.currentAnchor?.()||null):(previous?.anchor||null);
+ const canonMode=!previous?'start':replay?C.canonMode(previous):selectedCanon();
+ const canon=canonMode==='only'?'exclude':'include';
+ const anchor=job?job.run.anchor:!previous?(stHost.currentAnchor?.()||null):(previous.anchor||null);
+ const frozen=!!job||!!(regular&&previous&&canonMode==='start');
+ const origin=job?{summary:job.run.summary,manual:job.run.manual,memories:job.run.memories}:regular&&previous?C.cleanOrigin(previous.origin)||{manual:previous.settings?.manualSummary||'',summary:'',memories:[]}:null;
+ const cut=frozen?stHost.resolveAnchor?.(anchor):null;
+ const missing=frozen&&(!Number.isInteger(cut)||cut<0);
+ if(job&&missing&&anchor)throw Error('일괄 생성 시작 시점의 본편 메시지가 사라졌어요.');
  const priorChain=!regular?null:action==='continue'||action==='revise'?C.seriesChain(records,previous):action==='regenerate'&&baseAction!=='new'?C.seriesChain(records,parent):null;
  if(regular){
-  options.historyExclude=canon==='exclude'||options.referenceMode==='summary';
-  if(action!=='new'&&anchor){const cut=stHost.resolveAnchor?.(anchor);options.historyCutoff=Number.isInteger(cut)&&cut>=0?cut:undefined;}
+  if(frozen||canonMode==='only'){
+   options.originOverride=frozen?origin:{summary:'',manual:'',memories:[]};
+   options.manualSummary=options.originOverride.manual;
+  }
+  if(canonMode==='live')options.manualSummary=s.summaryByChat[target]||'';
+  if(canonMode==='only')options.referenceMode='both';
+  options.historyExclude=canonMode==='only'||missing||options.referenceMode==='summary';
+  if(frozen&&!missing)options.historyCutoff=cut;
  }
  // Directly chosen lore: constant entries always, keyword entries only when the request or the last few messages mention them.
  const manualLore=options.loreMode==='selected'||(options.connectionId&&options.connectionId!=='st-current')||options.mode==='facet';
  if(manualLore)options.loreScan=C.scanText(options,task,SillyTavern.getContext().chat||[],priorChain);
- busy=true;busyTask='generation';editing=false;page='create';mobilePane='result';
+ busy=true;busyTask='generation';if(!job){editing=false;page='create';mobilePane='result';}
  controller=new AbortController();const signal=controller.signal;runId=H.uuid();let partial='';
  const record={
   id:action==='facet-replan'?previous.id:H.uuid(),mode:options.mode,
   title:action==='continue'?task.slice(0,160):(action==='revise'?'수정본 · ':'')+(action==='facet-approve'?task:previous?.title||task).slice(0,160),
   action:action==='facet-replan'?'regenerate':action==='facet-approve'?'new':action,seriesId:previous?.seriesId||(action==='continue'?'series-'+H.uuid():null),seriesTitle:previous?.seriesTitle||(action==='continue'?previous.title:null),
   request:previous?.request||task,chatId:target,chatName:previous?.chatName||'',
-  characterIds:[...(s.characterIds||[])],characterNames:(s.characterIds||[]).map(id=>characters.find(c=>c.id===id)?.name||id),
-  instruction:extract?undefined:task,canon:regular?canon:undefined,anchor:regular?anchor||undefined:undefined,baseAction:regular&&action==='regenerate'?baseAction:undefined,
+  characterIds:[...(options.characterIds||[])],characterNames:(options.characterIds||[]).map(id=>characters.find(c=>c.id===id)?.name||id),
+  instruction:extract?undefined:task,canonMode:regular?canonMode:undefined,canon:regular?canon:undefined,anchor:regular?anchor||undefined:undefined,baseAction:regular&&action==='regenerate'?baseAction:undefined,
   content:'',status:'partial',createdAt:Date.now(),favorite:false,settings:C.recordSettings(options),
   parentId:action==='facet-replan'?previous?.parentId||null:previous?.id||null,folderId:previous?.folderId||null,tags:C.cleanTags(previous?.tags)
  };
@@ -191,6 +211,19 @@ async function generate(action='new'){
   const useApprovedFacetPlan=options.mode==='facet'&&(!!selectedIdentity||!!previous?.facetPlan&&!['new','facet-replan','facet-extract'].includes(action));
   const bundle=await collect(options,target,signal,{approvedFacetPlan:useApprovedFacetPlan});
   checkTask(target,signal);record.chatName=bundle.chat.name||'';
+  if(regular){
+   record.seriesNote=previous?.seriesNote||null;
+   if(previous&&action!=='continue')record.branchNote=C.cleanNote(previous.branchNote);
+   const note=SideSeries.notes(records,previous);
+   if(note){
+    const ctx=SillyTavern.getContext();
+    const text=C.expandNames(note,{char:ctx.name2,user:ctx.name1});
+    // Only the request uses the live note. Never freeze it in reusable settings.
+    options.notes=[options.notes,text].filter(Boolean).join('\n\n');
+   }
+   record.origin=C.cleanOrigin(origin)||C.cleanOrigin({summary:bundle.chat.metadata?.summary,manual:options.manualSummary});
+   if(bundle.cid==='st-current')record.settings.stPreset=options.stPreset||stHost.currentPresetName?.()||'';
+  }
   if(options.mode==='facet'&&!useApprovedFacetPlan){
    const selected=SideFacet.clean(options.facet).target,refs=JSON.parse(bundle.ctx.text);
    if(selected!=='user'&&!(refs.characters||[]).length)throw new Error('AU 대상으로 사용할 캐릭터 카드가 없어요. 현재 채팅에서 캐릭터를 확인해 주세요.');
@@ -251,11 +284,11 @@ async function generate(action='new'){
    record.inputTokens=useSTContext?undefined:fitted.tokens;
   }
   messages=fitted.messages;
-  if(options.mode!=='facet')say(useSTContext?(options.loreMode==='selected'?'실리태번 현재 프롬프트 · 직접 선택한 로어북 엔트리 사용':'실리태번 현재 프롬프트 · 캐릭터/월드인포/채팅 컨텍스트 사용'):describe(bundle.ctx));
+  if(!job&&options.mode!=='facet')say(useSTContext?(options.loreMode==='selected'?'실리태번 현재 프롬프트 · 직접 선택한 로어북 엔트리 사용':'실리태번 현재 프롬프트 · 캐릭터/월드인포/채팅 컨텍스트 사용'):describe(bundle.ctx));
   record.tokenizer=bundle.counter.info();checkTask(target,signal);
   const conv=native;
   const history=useSTContext?{
-   limit:options.scope==='all'?null:Number(options.scope),anchor:action!=='new'?anchor:null,exclude:options.historyExclude===true,
+   limit:options.scope==='all'?null:Number(options.scope),anchor:frozen?anchor:null,strictAnchor:!!frozen,memories:options.originOverride?.memories,canonMode,exclude:options.historyExclude===true,
    input:messages[0].content,append:conv.turns,manual:options.manualSummary,summary:bundle.chat.metadata?.summary,
    lore:bundle.lore,recaps:conv.recaps,recapBudget:options.recapTokens,
    async summarize(n){
@@ -270,8 +303,12 @@ async function generate(action='new'){
   const payload={connectionId:bundle.cid,messages,parameters:useSTContext?{}:{maxTokens:options.maxTokens},
    runId,useSillyTavernContext:useSTContext,selectedLoreOnly:useSTContext&&options.loreMode==='selected',
    lore:bundle.lore,history,auxiliaryTurns:regular?C.auxiliaryTurns(options,options.mode):[],
-   forceExtensions:useSTContext?[...(s.forceExtensions||[])]:undefined,presetName:useSTContext?options.stPreset||'':undefined,
-   onHistory:r=>historyReport=r};
+   forceExtensions:useSTContext?[...(options.forceExtensions||[])]:undefined,presetName:useSTContext?options.stPreset||'':undefined,
+   recordId:record.id,
+   onHistory:(r,memories)=>{historyReport=r;if(regular&&!previous&&memories){
+    record.origin.memories=memories;
+    if(job&&job.run.memories===undefined)job.run.memories=structuredClone(memories);
+   }}};
   record.content=await sendGeneration(payload,options,options.mode==='facet'?'다면 · AU 프로필 작성':action,t=>{partial=t;showLive(t);},bundle.counter);
   record.content=C.stripReasoning(record.content,options.reasoningBlocks);
   if(C.RECAP_MODES.has(record.mode)){const split=C.splitRecap(record.content);record.content=split.content;if(split.recap)record.recap=split.recap;}
@@ -281,22 +318,24 @@ async function generate(action='new'){
   let partialVisual=false;
   if(record.mode==='visual'){const v=C.visual(record.content);record.title=v.title||record.title;partialVisual=v.partial;}
   record.status=partialVisual?'partial':'complete';await saveGenerated(record,previous);
-  const anchorLost=action!=='new'&&anchor&&(useSTContext?historyReport?.anchor==='missing':options.historyCutoff===undefined)&&canon!=='exclude';
-  if(showCompletedResult(record,false,target,signal))say(anchorLost?'완성했어요. 다만 시리즈 기준 메시지를 본편에서 찾지 못해(삭제·수정) 현재 본편 전체를 참고했어요.':partialVisual?'HTML이 출력 중간에서 끝났어요. 받은 범위까지 자동 복구해 표시하고 저장했어요.':'완성했어요. 아티클 화면으로 이동했어요.');
+  if(job)return record;
+  const anchorLost=missing||historyReport?.anchor==='missing';
+  if(showCompletedResult(record,false,target,signal))say(anchorLost?'기준 메시지가 없어 본편 대화를 제외하고 완성했어요.':partialVisual?'HTML이 출력 중간에서 끝났어요. 받은 범위까지 자동 복구해 표시하고 저장했어요.':'완성했어요. 아티클 화면으로 이동했어요.');
  }catch(e){
   record.content=record.content||partial;
   if(record.content)record.content=C.stripReasoning(record.content,options.reasoningBlocks);
   if(C.RECAP_MODES.has(record.mode)&&record.content){const split=C.splitRecap(record.content);record.content=split.content;if(split.recap)record.recap=split.recap;}
-  const keepView=viewEpoch===viewEpochAtStart&&(current?.id||null)===viewIdAtStart;
+  const keepView=!job&&viewEpoch===viewEpochAtStart&&(current?.id||null)===viewIdAtStart;
   if(record.content){
    if(keepView)current=record;
-   try{await saveGenerated(record,previous);}catch(saveError){say('저장 실패: '+saveError.message+' · 원문을 파일로 내보내 주세요.\n'+(e.message||'생성 실패'),true);return;}
+   try{await saveGenerated(record,previous);if(job)job.row.recordId=record.id;}catch(saveError){if(job)throw saveError;say('저장 실패: '+saveError.message+' · 원문을 파일로 내보내 주세요.\n'+(e.message||'생성 실패'),true);return;}
   }else if(keepView)current=before;
+  if(job)throw e;
   say(e.name==='AbortError'?'결과 수신을 중단했어요. API 처리는 서버에서 계속될 수 있어요.':e.message,true);
  }finally{
   const keepView=viewEpoch===viewEpochAtStart&&((current?.id||null)===viewIdAtStart||current?.id===record.id);
   busy=false;busyTask='';controller=null;runId='';
-  if(keepView)raw=false;
-  if(alive)render();
+  if(!job&&keepView)raw=false;
+  if(alive&&!job)render();
  }
 }
