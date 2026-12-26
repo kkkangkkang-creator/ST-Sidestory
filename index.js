@@ -1386,13 +1386,12 @@ try{const cached=JSON.parse(sessionStorage.getItem(REQUEST_CACHE_KEY)||'[]');if(
 function cacheSave(){try{sessionStorage.setItem(REQUEST_CACHE_KEY,JSON.stringify(requestCache));}catch{try{sessionStorage.removeItem(REQUEST_CACHE_KEY);}catch{}}}
 function cacheRequest(payload,kind){const item={id:H.uuid(),time:new Date().toISOString(),chatId,kind,useSillyTavernContext:payload.useSillyTavernContext===true,status:'전송 중',lore:payload.lore?.map(b=>({name:b.name,entries:b.entries.map(e=>e.name)})),messages:structuredClone(payload.messages)};requestCache.push(item);while(requestCache.length>5||(requestCache.length>1&&JSON.stringify(requestCache).length>2000000))requestCache.shift();cacheSave();return item;}
 async function importLinked(){if(!chatId||chatId!==activeChat())throw new Error('현재 채팅에서 다시 열어 주세요.');const chat=await get('/chats/'+encodeURIComponent(chatId));s.loreIds=H.parseArray(chat.metadata?.activeLorebookIds);s.loreEntries={};persist();render();loadLoreEntries({force:true});}
-function tokenControls(){return `<details class="token-options"><summary>토큰 한도</summary>${field('참고 자료 한도 · 토큰',`<input data-setting="contextBudget" type="number" min="1000" max="1000000" value="${s.contextBudget}">`)}${field('전체 입력 최대 · 추정 토큰',`<input data-setting="inputMaxTokens" type="number" min="1000" max="1000000" value="${s.inputMaxTokens}">`)}${field('별도 연결·다면 최대 출력 · 토큰',`<input data-setting="maxTokens" type="number" min="512" max="200000" value="${s.maxTokens}">`)}<p class="hint">Short 약 2,000 / Middle 약 6,000 / Long 약 10,000 토큰. 최대 출력 요청은 목표보다 넉넉하게 잡아 주세요. HTML 코드와 추론도 한도를 사용할 수 있어요. 모델·연결의 실제 지원 한도가 우선하며 20만을 모두 지원하는 것은 아니에요.</p><p class="hint">현재 ST 연결의 일반 생성은 RP 프리셋의 컨텍스트와 최대 출력 설정을 그대로 써요. 여기서 정하는 입력 한도는 마지막 요청과 보조 대화에 적용돼요. 별도 연결은 참고 자료와 요청을 합쳐 검사해요.</p></details>`;}
 function viewerControls(visual=false){const input=(key,label,min,max,step=1)=>field(label,`<input type="number" data-setting="${key}" min="${min}" max="${max}" step="${step}" value="${s[key]}">`);const fonts=[['original','원본'],['pretendard','프리텐다드'],['system','시스템'],['sans','고딕'],['serif','명조'],['mono','고정폭']];return `${visual?`<label class="check"><input type="checkbox" data-setting="visualScripts" ${s.visualScripts?'checked':''}>격리된 HTML 상호작용 실행 (JS)</label><p class="hint">끄면 정적 화면만 표시해요. JS 화면의 번역 전환은 처음부터 다시 열려요. PNG 저장은 현재 화면 상태를 캡처해요.</p><label class="check"><input type="checkbox" data-setting="visualOverride" ${s.visualOverride?'checked':''}>HTML 읽기 설정 덮어쓰기</label>`:''}<div class="viewer-controls">${input(visual?'visualSize':'viewerSize','크기',10,28)}${field('글꼴',select(visual?'visualFont':'viewerFont',fonts))}${visual?'':input('viewerWidth','장평 (%)',75,125)}${input(visual?'visualSpacing':'viewerSpacing','자간 (px)',-2,6,.1)}${input(visual?'visualLine':'viewerLine','행높이',1,3,.05)}</div>${visual?'<p class="hint">기본은 HTML 원본 스타일을 유지해요. 덮어쓰기를 켜야 위 설정이 적용돼요.</p>':''}`;}
 function translationSettings(){const builtin=s.activeTranslationPresetId===C.BUILTIN_TRANSLATION_ID;return `${field('번역할 언어',`<input data-setting="translationLanguage" value="${E(s.translationLanguage)}" placeholder="한국어, English…">`)}${field('번역용 API 연결',select('translationConnectionId',[['','생성용 연결과 동일'],...connections.map(c=>[c.id,c.name+' · '+(c.model||c.provider)])]))}${translationFlowFields()}${field('번역 최대 출력 · 토큰',`<input type="number" data-setting="translationMaxTokens" min="512" max="200000" value="${s.translationMaxTokens}">`)}<p class="hint">긴 아티클은 나눠서 번역해요. 한도는 요청 하나에 적용돼요. HTML은 글자만 번역하고 태그 · 스타일 · 코드는 그대로 둬요.</p><span class="label">번역 지침</span><div class="group picker"><label class="picker-main"><small>쓰는 프리셋</small><select id="translation-preset-select" aria-label="번역 프리셋"><option value="${C.BUILTIN_TRANSLATION_ID}" ${builtin?'selected':''}>기본 · 내장</option>${s.translationPresets.map(p=>opt(p.id,p.name,s.activeTranslationPresetId)).join('')}</select></label><button class="icon-btn" data-sheet="translation-menu" aria-label="복제 · 이름 · 지우기" title="복제 · 이름 · 지우기">${smallIcon('more')}</button></div>${builtin?`<div class="notice-box"><span>내장 지침은 잠겨 있어요. 복제하면 이름 표기 · 말투 같은 걸 고칠 수 있어요.</span><button id="translation-preset-clone" class="btn small primary">복제</button></div>`:''}<textarea id="translation-prompt-editor" class="editor-area short" spellcheck="false" ${builtin?'readonly':''} aria-label="번역 지침">${E(builtin?SideExtras.TRANSLATE:translationPresetText())}</textarea>${builtin?'':`<div class="inline-save"><p id="translation-preset-status" class="hint grow">${translationPresetDirty()?'저장하지 않은 변경 사항이 있어요.':'저장된 지침을 쓰고 있어요.'}</p><button id="translation-preset-cancel" class="btn small quiet">되돌리기</button><button id="translation-preset-save" class="btn small primary">저장</button></div>`}<p class="hint">항목 ID와 JSON 응답 형식은 구조를 지키려고 따로 붙어요.</p>`;}
 function usageLabel(r){const input=Number(r.inputTokens),output=Number(r.outputTokens),label=r.tokenizer?.label||'이전 기록 · 글자 수 추정';return `${Number.isFinite(input)?'입력 '+input.toLocaleString()+' · ':''}출력 ${(Number.isFinite(output)?output:SideExtras.tokens(r.content)).toLocaleString()} 토큰 · ${label}`;}
 async function sendGeneration(payload,options,kind,onText=()=>{},counter=stHost.tokenCounter(payload.connectionId)){
  const own=payload.abortSignal||controller.signal;delete payload.abortSignal;
- const count=await counter.messages(payload.messages);if(own.aborted)throw new DOMException("중단됨","AbortError");if(count>options.inputMaxTokens)throw new Error(kind.startsWith('번역')?`번역 입력 약 ${count.toLocaleString()} 추정 토큰이 최대 ${options.inputMaxTokens.toLocaleString()} 토큰을 넘었어요. 입력 한도를 높여 주세요.`:`과거 대화를 자동으로 제외한 뒤에도 전체 입력 약 ${count.toLocaleString()} 추정 토큰이 최대 ${options.inputMaxTokens.toLocaleString()} 토큰을 넘었어요. 고정 자료나 입력 한도를 확인해 주세요.`);
+ const count=await counter.messages(payload.messages);if(own.aborted)throw new DOMException("중단됨","AbortError");if(!payload.useSillyTavernContext&&count>options.inputMaxTokens)throw new Error(kind.startsWith('번역')?`번역 입력 약 ${count.toLocaleString()} 추정 토큰이 최대 ${options.inputMaxTokens.toLocaleString()} 토큰을 넘었어요. 입력 한도를 높여 주세요.`:`과거 대화를 자동으로 제외한 뒤에도 전체 입력 약 ${count.toLocaleString()} 추정 토큰이 최대 ${options.inputMaxTokens.toLocaleString()} 토큰을 넘었어요. 고정 자료나 입력 한도를 확인해 주세요.`);
  if(payload.messages.some(m=>m.content.length>490000))throw new Error('단일 메시지가 서버 전송 한도를 넘었어요. 자료를 나눠 주세요.');
  const entry=cacheRequest(payload,kind);entry.recordId=payload.recordId;
  entry.loreAudit=payload.loreAudit;
@@ -1492,7 +1491,7 @@ const loreEntryCache=Object.create(null),loreEntryErrors=Object.create(null);
 function generationConnection(){return field('생성용 API 연결',select('connectionId',[['','채팅 연결 / 기본 연결'],...connections.map(c=>[c.id,c.name+' · '+(c.model||c.provider)])]));}
 function pickList(key,items){return `<div class="pick-list">${items.map(([id,name])=>`<label><input type="checkbox" data-pick="${key}" value="${E(id)}" ${s[key].includes(id)?'checked':''}><span>${E(name)}</span></label>`).join('')||'<span class="hint">없음</span>'}</div>`;}
 let loreQuery='',loreFilter='all',loreEpoch=0;
-function manualLoreMode(){return !usesSTConnection()||s.mode==='facet'||s.loreMode==='selected';}
+function manualLoreMode(){return !usesSTContext()||s.loreMode==='selected';}
 function loreLabel(){return !manualLoreMode()?'ST 설정 따르기':(s.loreKeywordScan?'키워드 자동':'항상 포함')+' · '+s.loreIds.length+'권';}
 function chosenIds(id){
  const entries=loreEntryCache[id]||[];
@@ -1566,10 +1565,24 @@ let settingsTab='',promptTab='story',referenceBook='';
 function currentCardView(){return characters.map(c=>`<span class="st-current-card">${c.avatar?`<img src="${E(SillyTavern.getContext().getThumbnailUrl?.('avatar',c.avatar)||'') }" alt="" loading="lazy">`:''}<span><b>${E(H.character(c).name)}</b><small>${E(c.id)}</small></span></span>`).join('');}
 /** One titled block inside a settings page. */
 function settingsSection(title,body,note=''){return `<section class="settings-block">${title?`<h2 class="label">${title}</h2>`:''}${note?`<p class="hint">${note}</p>`:''}<div class="stack">${body}</div></section>`;}
-function tokenFields(){return tokenControls().replace(/^<details[^>]*><summary>[^<]*<\/summary>/,'').replace(/<\/details>$/,'');}
+function tokenFields(){
+ if(usesSTContext())return '<p class="hint">컨텍스트와 최대 출력은 실리태번 RP 프리셋을 따라요.</p>';
+ const source=s.mode==='facet'?'다면은 현재 실리태번 연결에서도 Side Story가 직접 요청을 만들어요.':'별도 연결에서는 Side Story가 참고 자료와 요청을 합쳐요.';
+ return `<span class="label">토큰 한도</span><p class="hint">${source}</p>
+ ${field('참고 자료 한도 · 토큰',`<input data-setting="contextBudget" type="number" min="1000" max="1000000" value="${s.contextBudget}">`)}
+ ${field('전체 입력 최대 · 추정 토큰',`<input data-setting="inputMaxTokens" type="number" min="1000" max="1000000" value="${s.inputMaxTokens}">`)}
+ ${field('최대 출력 · 토큰',`<input data-setting="maxTokens" type="number" min="512" max="200000" value="${s.maxTokens}">`)}`;
+}
+function generationSettings(){
+ const heading=usesSTContext()?'':'<span class="label">아티클 요약</span>';
+ return settingsSection('',tokenFields()+heading+`
+ ${field('편별 요약 한도 · 토큰',`<input type="number" data-setting="recapTokens" min="300" max="100000" step="100" value="${s.recapTokens}">`)}
+ ${field('지금까지의 줄거리 길이 · 토큰',`<input type="number" data-setting="digestTokens" min="100" max="8000" step="50" value="${s.digestTokens}">`)}
+ <p class="hint">이어 쓸 때 본문이 다 들어가지 않는 이전 편은 요약으로 넣어요. 편별 요약의 합이 한도를 넘으면 요약용 연결로 오래된 편을 ‘지금까지의 줄거리’로 묶어요. 저장한 줄거리에는 새로 밀려난 편만 추가해요.</p>`);
+}
 function settingsContent(){switch(settingsTab){
 case 'connections':return settingsSection('','<button id="refresh" class="btn small quiet">연결 목록 새로고침</button>'+generationConnection()+field('요약용 API 연결',select('summaryConnectionId',[['','생성용 연결과 동일'],...connections.map(c=>[c.id,c.name+' · '+(c.model||c.provider)])]))+field('번역용 API 연결',select('translationConnectionId',[['','생성용 연결과 동일'],...connections.map(c=>[c.id,c.name+' · '+(c.model||c.provider)])])),'현재 ST 연결에서는 본편 프리셋의 Chat History에 대화와 아티클을 넣어요. 작성 지시와 요청은 그 안의 마지막 유저 입력이 돼요. 본편 채팅에는 저장하지 않아요. 별도 연결 프로필은 Side Story가 참고 자료를 직접 조립해요.');
-case 'generation':return settingsSection('',tokenFields()+`<span class="label">이전 아티클 요약</span>${field('편별 요약 한도 · 토큰',`<input type="number" data-setting="recapTokens" min="300" max="100000" step="100" value="${s.recapTokens}">`)}${field('지금까지의 줄거리 길이 · 토큰',`<input type="number" data-setting="digestTokens" min="100" max="8000" step="50" value="${s.digestTokens}">`)}<p class="hint">이어 쓸 때 컨텍스트에 다 못 들어간 아티클은 편별 요약으로 들어가요. 그 요약들이 한도를 넘으면 최근 편 요약은 그대로 두고, 오래된 편들은 요약용 연결로 "지금까지의 줄거리" 하나로 다시 정리해요. 한 번 정리한 줄거리는 저장해 두고 새로 밀려난 편만 더해 갱신해요. 토큰은 실리태번 토크나이저(현재: ${E(stHost.tokenCounter?.('st-current')?.info?.()?.model||'현재 모델')})로 세요.</p>`,'상세도는 정보와 묘사의 밀도만 조절해요. 최대 출력 토큰은 따로 정하는 상한이에요.');
+case 'generation':return generationSettings();
 case 'translation':return settingsSection('',translationSettings().replace('<h2>번역</h2>','')+rulesSettingsBlock(),'원문은 그대로 두고, 같은 아티클 안에서 번역으로 바꿔 볼 수 있어요.');
 case 'reasoning':return settingsSection('',`<div class="group">${s.reasoningBlocks.map((b,i)=>`<label class="row switch"><span class="grow"><code>&lt;${E(b.name)}&gt;</code>${b.builtin?'<small>기본 블록 · 끌 수만 있어요</small>':''}</span>${b.builtin?'':`<button data-reasoning-delete="${i}" class="icon-btn" title="목록에서 빼기" aria-label="&lt;${E(b.name)}&gt; 빼기">${smallIcon('trash')}</button>`}<input type="checkbox" class="toggle" data-reasoning-toggle="${i}" ${b.enabled?'checked':''} aria-label="&lt;${E(b.name)}&gt; 지우기"></label>`).join('')}</div><div class="add-row"><input id="reasoning-name" placeholder="블록 이름 (예: cot, analysis)" autocomplete="off" spellcheck="false"><button id="reasoning-add" class="btn small primary">추가</button></div>`,'프리셋이 본문 앞뒤에 쓰게 하는 추론 블록을 저장하기 전에 지워요. 태그 이름만 적으면 &lt;이름&gt;…&lt;/이름&gt;을 통째로 지우고, 지운 내용은 아티클 · 이어쓰기 · 번역 어디에도 남지 않아요.');
 case 'reading':return settingsSection('분석 · 스토리 · 말하기 · 쓰기',`<div class="stack">${viewerControls()}</div>`,'글의 모양만 바뀌고 저장된 원문은 그대로예요.')+settingsSection('HTML',`<div class="stack">${viewerControls(true)}</div>`,'기본은 HTML 자체의 스타일을 따라요.');
@@ -1673,9 +1686,11 @@ function extensionReportText(list){if(!Array.isArray(list)||!list.length)return 
 function finalPromptView(r){if(!r.useSillyTavernContext||r.status==='전송 중')return '';if(!Array.isArray(r.finalPrompt))return `<p class="hint">ST가 조립한 최종 프롬프트를 받지 못했어요. 텍스트 컴플리션 연결이거나 이전 버전에서 보낸 요청이에요.</p><div class="request-card-actions"><button data-copy-structure="${E(r.id)}">${smallIcon('copy')} 구조만 복사</button></div>`;const last=r.finalPrompt.at(-1);return `<details class="request-final"><summary>최종 전송 프롬프트 · 메시지 ${r.finalPrompt.length}개 · 마지막: ${E(last?.role||'?')}</summary>${r.historyReport?`<p class="hint">${E(historyReportText(r.historyReport))}</p>`:''}${r.extensionReport?.length?`<p class="hint">${E(extensionReportText(r.extensionReport))}</p>`:''}<div class="request-card-actions"><button data-copy-final="${E(r.id)}">${smallIcon('copy')} 최종 프롬프트 복사</button><button data-copy-structure="${E(r.id)}" title="본문 없이 역할·길이·태그 이름만 복사해요">${smallIcon('copy')} 구조만 복사</button></div><pre class="prompt-full">${E(finalPromptText(r))}</pre></details>`;}
 function requestDiagnostics(r){
  const d=r.diagnostics;if(!d)return '';
+ const presetLimit=r.connectionMeta?.presetMaxTokens;
+ const outputLimit=d.requestedMaxTokens??(r.useSillyTavernContext?'ST 프리셋'+(presetLimit?' · '+presetLimit.toLocaleString()+' 토큰':''):'미확인');
  const reason=d.finishReason||'원인 미확인 · 서버 종료 사유 미제공';
  const usage=d.usage&&Object.keys(d.usage).length?JSON.stringify(d.usage):'API 청구 사용량 미제공 (화면은 토크나이저 계산값 또는 추정값)';
- return '<details class="request-diagnostics"><summary>출력 진단</summary><pre>'+E('전송한 최대 출력: '+(d.requestedMaxTokens??'미확인')+'\n모델: '+(d.model||'미확인')+'\n추론 설정: '+(d.reasoningEffort??'연결 기본값 / 미지정')+'\n응답 수신 완료: '+(d.responseComplete?'예':'아니요')+'\n종료 사유: '+reason+'\n받은 문자 수: '+(d.receivedCharacters??0)+'\n사용량: '+usage+(d.htmlClosed===false?'\nHTML 닫힘 태그 없음 (비 HTML 응답은 해당 없음)':''))+'</pre></details>';
+ return '<details class="request-diagnostics"><summary>출력 진단</summary><pre>'+E('최대 출력: '+outputLimit+'\n모델: '+(d.model||'미확인')+'\n추론 설정: '+(d.reasoningEffort??'연결 기본값 / 미지정')+'\n응답 수신 완료: '+(d.responseComplete?'예':'아니요')+'\n종료 사유: '+reason+'\n받은 문자 수: '+(d.receivedCharacters??0)+'\n사용량: '+usage+(d.htmlClosed===false?'\nHTML 닫힘 태그 없음 (비 HTML 응답은 해당 없음)':''))+'</pre></details>';
 }
 function reportText(m){return Array.isArray(m?.content)?m.content.map(p=>p.text||'').join(''):String(m?.content||'');}
 function loreAuditDetails(audit){
@@ -2230,7 +2245,6 @@ function rulesSettingsBlock(){const active=ownerOf(activeChat()),owners=[...new 
  return `<span class="label">캐릭터별 추가 규칙</span><div class="group">${owners.length?owners.map(o=>`<button class="row" data-tr-rules="${E(o)}"><span class="grow">${E(rulesOwnerLabel(o))}${o===active?' · 지금 채팅':''}<small>${E(rulesPreview(o))}</small></span>${smallIcon('next')}</button>`).join(''):'<p class="hint pad">채팅을 열면 그 캐릭터의 규칙을 적을 수 있어요.</p>'}</div><p class="hint">번역 지침 아래에 붙는 캐릭터별 메모예요. 아티클 화면의 더보기 → 번역 추가 규칙에서도 바로 고칠 수 있어요.</p>`;}
 
 /* ---------- summary-extension check: what memory extensions have registered with ST, and whether the last request carried it */
-function usesSTConnection(){return !s.connectionId||s.connectionId==='st-current';}
 function lastStoryRequest(){return [...requestCache].reverse().find(r=>r.chatId===chatId&&r.useSillyTavernContext&&!String(r.kind||'').startsWith('번역'))||null;}
 function memoryCheckSummary(){const live=(stHost.extensionPrompts?.()||[]).filter(p=>p.memory),last=lastStoryRequest()?.extensionReport?.filter(x=>x.memory)||[];
  if(!live.length&&!last.length)return '등록된 요약 확장 없음';const missing=last.filter(x=>!x.included).length;return `${[...new Set(live.map(p=>p.label.split(' · ')[0]))].join(' · ')||'요약 확장'}${last.length?missing?` · 마지막 생성 ${missing}개 빠짐`:' · 마지막 생성 모두 들어감':''}`;}
@@ -2428,7 +2442,7 @@ function composeRows(){const names=[...characters.filter(c=>s.characterIds?.incl
  const currentPreset=stHost.currentPresetName?.()||'';
  const extra=[s.tone?.trim()?'분위기 지정':'',s.notes?.trim()?'추가 요구 있음':'',s.pcControl?'PC 행동 허용':'PC 행동 금지'].filter(Boolean).join(' · ');
  const row=(id,title,sub)=>`<button class="row line" ${id}><span class="row-title">${title}</span><span class="grow val-line">${E(sub)}</span>${icon('next')}</button>`;
- return `<div class="group">${s.mode==='speak'?switchRow('showInnerThoughts','속마음 함께 보기','답변마다 접어 둔 속마음을 함께 만들어요'):''}${row('id="open-references"','참고 자료',ref)}${usesSTConnection()&&s.mode!=='facet'?row('data-sheet="preset"','RP 프리셋',s.stPreset||currentPreset||'현재 프리셋 따르기'):''}${row('id="open-extra"','추가 조건',extra)}</div>`;}
+ return `<div class="group">${s.mode==='speak'?switchRow('showInnerThoughts','속마음 함께 보기','답변마다 접어 둔 속마음을 함께 만들어요'):''}${row('id="open-references"','참고 자료',ref)}${usesSTContext()?row('data-sheet="preset"','RP 프리셋',s.stPreset||currentPreset||'현재 프리셋 따르기'):''}${row('id="open-extra"','추가 조건',extra)}</div>`;}
 function scopeLabel(){return s.referenceMode==='summary'||s.scope==='0'?'본편 요약만':'본편 자동';}
 
 /* ---------- 스레드 */
@@ -2545,7 +2559,7 @@ function handleHistory(d){
 
 /* ---------- 참고 자료 */
 function referencesBody(){
- const continuing=mobilePane==='result'&&current&&current.mode!=='facet',summary=s.referenceMode==='summary'||s.scope==='0',native=usesSTConnection()&&s.mode!=='facet';
+ const continuing=mobilePane==='result'&&current&&current.mode!=='facet',summary=s.referenceMode==='summary'||s.scope==='0',native=usesSTContext();
  return `<div class="stack">${continuing?canonSelector():''}${continuing&&selectedCanon()==='only'?'':`<div><span class="label">본편 대화</span><div class="seg"><button data-reference-mode="both" aria-pressed="${!summary}">대화 + 요약</button><button data-reference-mode="summary" aria-pressed="${summary}">요약만</button></div>
  <p class="hint">${summary?'본편 메시지를 빼고 요약을 참고해요.':'최근 대화부터 컨텍스트에 맞춰 자동으로 채워요.'}</p></div>`}
  <div class="group"><button class="row" data-sheet="lore" data-sheet-from="references"><span class="grow">월드인포<small>${E(loreLabel())}</small></span>${icon('next')}</button>
@@ -2555,7 +2569,7 @@ function referencesBody(){
  <p class="hint">대화 범위와 추가 요약, 월드인포 선택은 이 채팅에 저장돼요.</p></div>`;
 }
 function loreBody(){
- const native=usesSTConnection()&&s.mode!=='facet',manual=manualLoreMode();
+ const native=usesSTContext(),manual=manualLoreMode();
  if(!s.loreIds.includes(referenceBook))referenceBook=s.loreIds[0]||'';
  const choice=(id,label,note,on)=>`<button data-lore-mode="${id}" class="row choice" aria-pressed="${on}"><span class="grow">${label}<small>${note}</small></span>${on?icon('check'):''}</button>`;
  const modes=`<div class="group">${native?choice('st','ST 설정 따르기','본편과 같은 방식으로 실리태번이 골라요.',!manual):''}
@@ -2584,14 +2598,14 @@ function translationLayer(){const d=translationDraft,total=d.plan.items.length,n
 function fitTranslationInput(el){if(!el)return;el.style.height='auto';el.style.height=Math.max(44,el.scrollHeight||44)+'px';}
 
 /* ---------- settings: a grouped home and one page per topic */
-const SETTINGS_PAGES={connections:'API 연결',generation:'상세도 · 토큰 한도',reasoning:'추론 블록 지우기',prompts:'형식별 프리셋',scope:'유저 입력 머리말',translation:'번역',reading:'읽기 설정',data:'백업 · 불러오기',requests:'프롬프트 내역',diagnostics:'상태 · 오류'};
+const SETTINGS_PAGES={connections:'API 연결',get generation(){return usesSTContext()?'아티클 요약':'토큰 한도 · 아티클 요약';},reasoning:'추론 블록 지우기',prompts:'형식별 프리셋',scope:'유저 입력 머리말',translation:'번역',reading:'읽기 설정',data:'백업 · 불러오기',requests:'프롬프트 내역',diagnostics:'상태 · 오류'};
 function settingsScreen(){if(settingsTab&&SETTINGS_PAGES[settingsTab])return settingsPage();
  const row=(key,title,sub,val='')=>`<button class="row" data-settings-tab="${key}"><span class="grow">${title}${sub?`<small>${E(sub)}</small>`:''}</span>${val?`<span class="val">${E(val)}</span>`:''}${icon('next')}</button>`;
  const conn=connections.find(c=>c.id===s.connectionId),blocks=s.reasoningBlocks.filter(b=>b.enabled).map(b=>b.name);
  const fonts={original:'원본',pretendard:'프리텐다드',system:'시스템',sans:'고딕',serif:'명조',mono:'고정폭'};
  const presets=Object.keys(C.MODES).filter(k=>k!=='facet').map(k=>{const p=s.instructionPresets.find(x=>x.mode===k&&x.id===s.activeInstructionPresetIds?.[k]);return p?`${kindLabel(k)} ${p.name}`:''}).filter(Boolean);
  return `<div class="screen settings">${bar(`<h1 class="bar-title big">설정</h1>${closeButton()}`)}<main class="scroll" data-ui-scroll="settings"><div class="settings-home">
-<p class="section-label">생성</p><div class="group">${row('connections','API 연결',conn?`${conn.name}`:'채팅 연결 / 기본 연결')}${row('generation','상세도 · 토큰 한도',`최대 출력 ${Number(s.maxTokens).toLocaleString()} · 참고 ${Number(s.contextBudget).toLocaleString()}`)}${switchRow('streaming','스트리밍으로 받기',stHost.streamingSupported?.()?'쓰는 대로 화면에 보여 주고, 중간에 끊기면 받은 데까지 남겨요':'현재 연결이 채팅 완성 API가 아니라 쓸 수 없어요')}${row('reasoning','추론 블록 지우기',blocks.length?blocks.join(' · '):'모두 꺼짐',String(blocks.length))}</div>
+<p class="section-label">생성</p><div class="group">${row('connections','API 연결',conn?`${conn.name}`:'채팅 연결 / 기본 연결')}${row('generation',SETTINGS_PAGES.generation,usesSTContext()?`편별 요약 ${s.recapTokens.toLocaleString()} · 줄거리 ${s.digestTokens.toLocaleString()} 토큰`:`최대 출력 ${Number(s.maxTokens).toLocaleString()} · 참고 ${Number(s.contextBudget).toLocaleString()}`)}${switchRow('streaming','스트리밍으로 받기',stHost.streamingSupported?.()?'쓰는 대로 화면에 보여 주고, 중간에 끊기면 받은 데까지 남겨요':'현재 연결이 채팅 완성 API가 아니라 쓸 수 없어요')}${row('reasoning','추론 블록 지우기',blocks.length?blocks.join(' · '):'모두 꺼짐',String(blocks.length))}</div>
 <p class="section-label">프롬프트</p><div class="group">${row('prompts','형식별 프리셋',presets.length?presets.join(' · '):'모두 내장 기본')}${row('scope','유저 입력 머리말',s.presetScope?.trim()?'요청 맨 앞에 붙는 안내':'비어 있음')}</div>
 <p class="section-label">읽기 · 화면</p><div class="group"><div class="row"><span class="grow">테마</span><div class="seg"><button data-theme-set="light" aria-pressed="${s.theme!=='dark'}">밝게</button><button data-theme-set="dark" aria-pressed="${s.theme==='dark'}">어둡게</button></div></div>${accentRow()}${row('reading','글꼴 · 크기 · 줄 간격','',`${fonts[s.viewerFont]||''} ${s.viewerSize}`)}${row('translation','번역',`${s.translationLanguage||'언어 미지정'} · ${s.activeTranslationPresetId===C.BUILTIN_TRANSLATION_ID?'내장 지침':(activeTranslationPreset()?.name||'')}`)}<button class="row" id="open-replacements"><span class="grow">정규식 치환<small>원문과 번역에 화면용으로 적용해요</small></span>${icon('next')}</button>${switchRow('readerNav','아티클 이동 버튼','긴 아티클을 읽을 때 맨 위·맨 아래 · 이전·다음 아티클로 옮겨요')}${s.readerNav?`<div class="row"><span class="grow">버튼 위치</span><div class="seg"><button data-reader-nav-side="left" aria-pressed="${s.readerNavSide==='left'}">왼쪽</button><button data-reader-nav-side="right" aria-pressed="${s.readerNavSide!=='left'}">오른쪽</button></div></div>`:''}</div>
 <p class="section-label">데이터</p><div class="group">${row('data','백업 · 불러오기',`보관된 아티클 ${records.length}개`)}${row('requests','프롬프트 내역','최근 전송한 요청 5개')}${row('diagnostics','상태 · 오류',error?'최근 오류 있음':'')}</div><p class="hint pad">Side Story ${E(C.VERSION)}</p></div></main></div>`;}
@@ -2672,7 +2686,7 @@ async function collect(options,target,signal,{inspect=false,approvedFacetPlan=fa
  // Do not re-fetch cards, chat messages, personas or lore just to render an approved design.
  if(approvedFacetPlan){checkTask(target,signal);return {cid,chat,counter};}
  // ST assembles its own context. Avoid loading/tokenizing an unused second copy.
- if(cid==='st-current'&&!inspect&&options.mode!=='facet'){
+ if(!inspect&&usesSTContext(options,cid)){
   const lore=options.loreMode==='selected'?await collectLore(options,chat,signal):null;
   checkTask(target,signal);return {cid,chat,counter,lore};
  }
@@ -2713,6 +2727,11 @@ async function collectFacetOriginalProfiles(options,chat,signal){
    throw new Error((kind==='user'?'페르소나':'캐릭터')+' 원본 시트가 비어 있어요. 원본 기반 재구성을 위해 시트를 확인해 주세요.');
   return profile;
  }));
+}
+
+// The default chat connection resolves to st-current. AU builds its own request even there.
+function usesSTContext(options=s,cid=options.connectionId){
+ return (!cid||cid==='st-current')&&options.mode!=='facet';
 }
 
 async function collectFacetRelationshipEvidence(options,chat,target,signal,counter){
@@ -2826,7 +2845,7 @@ async function generate(action='new',quick=null,job=null){
   if(frozen&&!missing)options.historyCutoff=cut;
  }
  // Directly chosen lore: constant entries always, keyword entries only when the request or the last few messages mention them.
- const manualLore=options.loreMode==='selected'||(options.connectionId&&options.connectionId!=='st-current')||options.mode==='facet';
+ const manualLore=options.loreMode==='selected'||!usesSTContext(options);
  if(manualLore)options.loreScan=C.scanText(options,task,SillyTavern.getContext().chat||[],priorChain);
  busy=true;busyTask='generation';if(!job){editing=false;page='create';mobilePane='result';}
  controller=new AbortController();const signal=controller.signal;runId=H.uuid();let partial='';
@@ -2864,8 +2883,8 @@ async function generate(action='new',quick=null,job=null){
    if(selected!=='user'&&!(refs.characters||[]).length)throw new Error('AU 대상으로 사용할 캐릭터 카드가 없어요. 현재 채팅에서 캐릭터를 확인해 주세요.');
    if(selected!=='character'&&!(refs.players||[]).length)throw new Error('AU 대상으로 사용할 유저 페르소나가 없어요. 현재 채팅에서 페르소나를 선택해 주세요.');
   }
-  const useSTContext=bundle.cid==='st-current'&&options.mode!=='facet',prior=regular?priorChain:action==='regenerate'?null:previous;
-  let fitted,messages,native;
+  const useSTContext=usesSTContext(options,bundle.cid),prior=regular?priorChain:action==='regenerate'?null:previous;
+  let messages,native;
   if(options.mode==='facet'){
    const facet=SideFacet.clean(options.facet);
    const previousPlan=previous?.mode==='facet'&&previous.facetPlan?previous.facetPlan:null;
@@ -2905,20 +2924,23 @@ async function generate(action='new',quick=null,job=null){
    const relationshipEvidence=await collectFacetRelationshipEvidence(options,bundle.chat,target,signal,bundle.counter);
    checkTask(target,signal);
    const writeRows=SideFacet.writeMessages(options,plan,task,prior,action,sourceProfiles,relationshipEvidence);
-   fitted=await fitTokenBudget(writeRows,options.inputMaxTokens,bundle.counter);
+   const fitted=await fitTokenBudget(writeRows,options.inputMaxTokens,bundle.counter);
    if(fitted.tokens>options.inputMaxTokens)throw new Error('승인한 정보와 이전 결과가 입력 한도를 넘어요. 입력 한도를 높이거나 이전 내용을 줄여 주세요.');
    record.inputTokens=planningInput+fitted.tokens;
+   messages=fitted.messages;
+  }else if(useSTContext){
+   // ST fits the complete history with the active preset. These rows are only the new input.
+   native=C.nativeTurns(options,task,prior,baseAction,{regen:action==='regenerate'});
+   messages=[{role:'user',content:native.final},...C.auxiliaryTurns(options,options.mode)];
   }else{
-   const extra={regen:action==='regenerate'};
-   if(useSTContext)native=C.nativeTurns(options,task,prior,baseAction,extra);
-   const taskMessages=useSTContext?[{role:'user',content:native.final}]:C.messages(options,bundle.ctx,task,prior,baseAction,extra);
+   const taskMessages=C.messages(options,bundle.ctx,task,prior,baseAction,{regen:action==='regenerate'});
    taskMessages.push(...C.auxiliaryTurns(options,options.mode));
-   fitted=await fitTokenBudget(taskMessages,options.inputMaxTokens,bundle.counter);
+   const fitted=await fitTokenBudget(taskMessages,options.inputMaxTokens,bundle.counter);
    if(fitted.dropped)bundle.ctx.warnings.push('전체 입력 한도에 맞춰 오래된 참고 대화 '+fitted.dropped.toLocaleString()+'개를 추가로 제외했어요.');
    if(fitted.tokens>options.inputMaxTokens)throw new Error('과거 대화를 제외해도 전체 입력이 한도를 넘어요. 입력 한도를 높이거나 고정 자료를 줄여 주세요.');
-   record.inputTokens=useSTContext?undefined:fitted.tokens;
+   record.inputTokens=fitted.tokens;
+   messages=fitted.messages;
   }
-  messages=fitted.messages;
   if(!job&&options.mode!=='facet')say(useSTContext?(options.loreMode==='selected'?'실리태번 현재 프롬프트 · 직접 선택한 로어북 엔트리 사용':'실리태번 현재 프롬프트 · 캐릭터/월드인포/채팅 컨텍스트 사용'):describe(bundle.ctx));
   record.tokenizer=bundle.counter.info();checkTask(target,signal);
   const conv=native;

@@ -95,9 +95,11 @@ function extensionReportText(list){if(!Array.isArray(list)||!list.length)return 
 function finalPromptView(r){if(!r.useSillyTavernContext||r.status==='전송 중')return '';if(!Array.isArray(r.finalPrompt))return `<p class="hint">ST가 조립한 최종 프롬프트를 받지 못했어요. 텍스트 컴플리션 연결이거나 이전 버전에서 보낸 요청이에요.</p><div class="request-card-actions"><button data-copy-structure="${E(r.id)}">${smallIcon('copy')} 구조만 복사</button></div>`;const last=r.finalPrompt.at(-1);return `<details class="request-final"><summary>최종 전송 프롬프트 · 메시지 ${r.finalPrompt.length}개 · 마지막: ${E(last?.role||'?')}</summary>${r.historyReport?`<p class="hint">${E(historyReportText(r.historyReport))}</p>`:''}${r.extensionReport?.length?`<p class="hint">${E(extensionReportText(r.extensionReport))}</p>`:''}<div class="request-card-actions"><button data-copy-final="${E(r.id)}">${smallIcon('copy')} 최종 프롬프트 복사</button><button data-copy-structure="${E(r.id)}" title="본문 없이 역할·길이·태그 이름만 복사해요">${smallIcon('copy')} 구조만 복사</button></div><pre class="prompt-full">${E(finalPromptText(r))}</pre></details>`;}
 function requestDiagnostics(r){
  const d=r.diagnostics;if(!d)return '';
+ const presetLimit=r.connectionMeta?.presetMaxTokens;
+ const outputLimit=d.requestedMaxTokens??(r.useSillyTavernContext?'ST 프리셋'+(presetLimit?' · '+presetLimit.toLocaleString()+' 토큰':''):'미확인');
  const reason=d.finishReason||'원인 미확인 · 서버 종료 사유 미제공';
  const usage=d.usage&&Object.keys(d.usage).length?JSON.stringify(d.usage):'API 청구 사용량 미제공 (화면은 토크나이저 계산값 또는 추정값)';
- return '<details class="request-diagnostics"><summary>출력 진단</summary><pre>'+E('전송한 최대 출력: '+(d.requestedMaxTokens??'미확인')+'\n모델: '+(d.model||'미확인')+'\n추론 설정: '+(d.reasoningEffort??'연결 기본값 / 미지정')+'\n응답 수신 완료: '+(d.responseComplete?'예':'아니요')+'\n종료 사유: '+reason+'\n받은 문자 수: '+(d.receivedCharacters??0)+'\n사용량: '+usage+(d.htmlClosed===false?'\nHTML 닫힘 태그 없음 (비 HTML 응답은 해당 없음)':''))+'</pre></details>';
+ return '<details class="request-diagnostics"><summary>출력 진단</summary><pre>'+E('최대 출력: '+outputLimit+'\n모델: '+(d.model||'미확인')+'\n추론 설정: '+(d.reasoningEffort??'연결 기본값 / 미지정')+'\n응답 수신 완료: '+(d.responseComplete?'예':'아니요')+'\n종료 사유: '+reason+'\n받은 문자 수: '+(d.receivedCharacters??0)+'\n사용량: '+usage+(d.htmlClosed===false?'\nHTML 닫힘 태그 없음 (비 HTML 응답은 해당 없음)':''))+'</pre></details>';
 }
 function reportText(m){return Array.isArray(m?.content)?m.content.map(p=>p.text||'').join(''):String(m?.content||'');}
 function loreAuditDetails(audit){

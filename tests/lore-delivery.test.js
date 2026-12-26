@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {parseHTML,DOMParser} from '../test-runtime/linkedom.mjs';
 import {createSTHost} from '../src/st-host.js';
-for(const profile of [true,false])test('lore candidates, preview and captured request agree: '+(profile?'connection profile':'ST current'),async()=>{
+async function openWorkspace(profile,settings={}){
  const group=false;
  const {window,document}=parseHTML('<html><body><div id="extensionsMenu"></div></body></html>');
  window.innerWidth=390;window.innerHeight=800;window.matchMedia=()=>({matches:false});
@@ -25,10 +25,12 @@ for(const profile of [true,false])test('lore candidates, preview and captured re
  const receive=rows=>{sent=structuredClone(rows);return new Promise(resolve=>finish=resolve);};
  c.chatMetadata.summary='SUMMARY_SENTINEL';
  c.extensionSettings.connectionManager={profiles:[{id:'p',name:'Extra',api:'openai'}]};
- c.extensionSettings.st_sidestory.connectionId=profile?'p':'st-current';
+ Object.assign(c.extensionSettings.st_sidestory,{connectionId:profile?'p':'st-current'},settings);
+ c.chatCompletionSettings={openai_max_context:32000,openai_max_tokens:4096};
  c.ConnectionManagerRequestService={isProfileSupported:()=>true,sendRequest:async(id,rows)=>receive(rows)};
  c.eventTypes.CHAT_COMPLETION_PROMPT_READY='ready';
- c.generateQuietPrompt=async()=>{
+ c.generateQuietPrompt=async args=>{
+  assert.equal(args.responseLength,undefined);
   const history=structuredClone(c.chat);
   await globalThis.sideStoryGenerateInterceptor(history,100,()=>{},'quiet');
   const rows=history.map(m=>({role:m.is_user?'user':'assistant',content:m.mes}));
@@ -44,12 +46,17 @@ for(const profile of [true,false])test('lore candidates, preview and captured re
  const openCompose=async()=>{click('.nav-new');await wait(()=>$('#generate')&&!$('#generate').disabled);};
  const wait=async fn=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,10));}throw new Error('timeout: '+($('#notice')?.textContent||''));};
  await openWand();await openCompose();
+ return {window,h,records,$,click,wait,idle,openCompose,get sent(){return sent;},finish:text=>finish(text)};
+}
+for(const profile of [true,false])test('lore candidates, preview and captured request agree: '+(profile?'connection profile':'ST current'),async()=>{
+ const workspace=await openWorkspace(profile);
+ const {window,h,records,$,click,wait,idle,finish}=workspace;
  $('#request').value='harbor visit';$('#request').dispatchEvent(new window.Event('input',{bubbles:true}));
  click('#open-references');click('[data-sheet=lore]');click('[data-lore-mode=selected]');await wait(()=>$('[data-lore-entry]'));
  click('#preview-lore');await wait(()=>$('#lore-preview').textContent.includes('후보 8개 중 2개 포함'));
  assert.match($('#lore-preview').textContent,/일치한 키워드 “harbor”/);
- click('.sheet-head [data-sheet=references]');click('#close-references-done');click('#generate');await wait(()=>sent);
- const prompt=JSON.stringify(sent);
+ click('.sheet-head [data-sheet=references]');click('#close-references-done');click('#generate');await wait(()=>workspace.sent);
+ const prompt=JSON.stringify(workspace.sent);
  for(let i=0;i<8;i++)assert.equal(prompt.includes('WORLD_ROW_'+i),i<2);
  assert(!prompt.includes('reasons'));assert(!prompt.includes('loreAudit'));
  click('[data-page=settings]');click('[data-settings-tab=requests]');
@@ -65,4 +72,46 @@ for(const profile of [true,false])test('lore candidates, preview and captured re
  assert.match(report(),/일치한 키워드 “harbor”/);
  assert(!report().includes('WORLD_ROW_2'));assert(report().includes('WORLD_ROW_1'));
  h.cleanup();
+});
+
+for(const profile of [false,true])test('input cap and token controls follow the generation connection: '+(profile?'profile':'ST current'),async t=>{
+ const workspace=await openWorkspace(profile,{inputMaxTokens:1000,maxTokens:777,contextBudget:1200,recapTokens:2300,digestTokens:410});
+ const {window,h,$,click,wait,openCompose,finish,records,idle}=workspace;
+ t.after(()=>h.cleanup());
+ function checkSettings(local){
+  click('[data-page=settings]');
+  const title=local?'토큰 한도 · 아티클 요약':'아티클 요약';
+  const row=$('[data-settings-tab=generation]');
+  assert(row.textContent.startsWith(title));
+  if(!local)assert.doesNotMatch(row.textContent,/최대 출력|참고/);
+  click('[data-settings-tab=generation]');
+  assert.equal($('.settings.sub .bar-title').textContent,title);
+  for(const [key,value] of Object.entries({inputMaxTokens:1000,maxTokens:777,contextBudget:1200,recapTokens:2300,digestTokens:410})){
+   const input=$('[data-setting="'+key+'"]');
+   if(local||['recapTokens','digestTokens'].includes(key))assert.equal(input?.value,String(value),key);
+   else assert(!input,key);
+  }
+  click('[data-settings-tab=""]');
+ }
+ checkSettings(profile);
+ await openCompose();
+ if(!profile){
+  click('[data-mode=facet]');checkSettings(true);
+  click('.nav-new');click('[data-mode=story]');checkSettings(false);
+  await openCompose();
+ }
+ const long='LONG_INPUT_'+'x'.repeat(4500);
+ $('#request').value=long;$('#request').dispatchEvent(new window.Event('input',{bubbles:true}));
+ click('#generate');
+ if(profile){
+  await wait(()=>workspace.sent||$('#notice')?.textContent.includes('전체 입력이 한도를 넘어요'));
+  assert.equal(workspace.sent,undefined);
+  assert.equal(records.size,0);
+ }else{
+  await wait(()=>workspace.sent);
+  assert(JSON.stringify(workspace.sent).includes(long));
+  finish('OK');await wait(()=>records.size===1&&idle());
+  click('[data-page=settings]');click('[data-settings-tab=requests]');
+  assert($('.request-diagnostics').textContent.includes('ST 프리셋 · '+(4096).toLocaleString()+' 토큰'));
+ }
 });

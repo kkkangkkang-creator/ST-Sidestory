@@ -3,7 +3,7 @@ const loreEntryCache=Object.create(null),loreEntryErrors=Object.create(null);
 function generationConnection(){return field('생성용 API 연결',select('connectionId',[['','채팅 연결 / 기본 연결'],...connections.map(c=>[c.id,c.name+' · '+(c.model||c.provider)])]));}
 function pickList(key,items){return `<div class="pick-list">${items.map(([id,name])=>`<label><input type="checkbox" data-pick="${key}" value="${E(id)}" ${s[key].includes(id)?'checked':''}><span>${E(name)}</span></label>`).join('')||'<span class="hint">없음</span>'}</div>`;}
 let loreQuery='',loreFilter='all',loreEpoch=0;
-function manualLoreMode(){return !usesSTConnection()||s.mode==='facet'||s.loreMode==='selected';}
+function manualLoreMode(){return !usesSTContext()||s.loreMode==='selected';}
 function loreLabel(){return !manualLoreMode()?'ST 설정 따르기':(s.loreKeywordScan?'키워드 자동':'항상 포함')+' · '+s.loreIds.length+'권';}
 function chosenIds(id){
  const entries=loreEntryCache[id]||[];

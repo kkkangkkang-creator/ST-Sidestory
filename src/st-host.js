@@ -628,7 +628,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
                     // the persona, the chat history and the request. Widen the context by exactly the extra reply length.
                     const live=get().chatCompletionSettings,requested=Number(payload.parameters?.maxTokens)||0;
                     const ctx=Number(live?.openai_max_context),own=Number(live?.openai_max_tokens)||0,extra=String(get().mainApi||'')==='openai'&&Number.isFinite(ctx)&&ctx>0?Math.max(0,requested-own):0;
-                    if(pending)pending.meta={...pending.meta,preset:currentPresetName(),contextSize:Number.isFinite(ctx)?ctx:null,contextWidened:extra};
+                    if(pending)pending.meta={...pending.meta,preset:currentPresetName(),presetMaxTokens:own||null,contextSize:Number.isFinite(ctx)?ctx:null,contextWidened:extra};
                     if(extra)live.openai_max_context=ctx+extra;
                     // Streaming: once ST has the final request, send that same request as a stream and stop ST's own copy before it leaves.
                     const afterType=c.eventTypes?.GENERATE_AFTER_DATA,stopST=state.stopGeneration||c.stopGeneration;let streamed=null;
