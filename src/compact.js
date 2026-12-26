@@ -73,16 +73,17 @@ function deliveryReport(r){
  const block=(label,n,body)=>body?`<details><summary>${label} · ${E(n)}</summary><pre class="prompt-full">${E(body)}</pre></details>`:`<p class="hint">${label} · ${E(n)}</p>`;
  const part=(key,name,info='')=>{
   const pieces=(r.sources?.[key]||[]).map(([i,at,len])=>reportText(rows[i]).slice(at,at+len));
-  const amount=pieces.length?pieces.join('').length.toLocaleString()+'자 일치':'';
+  const matched=pieces.join('');
+  const amount=matched?matched.length.toLocaleString()+'자 일치 · '+tokens(SideExtras.tokens(matched)):'';
   return block(name,[info,amount].filter(Boolean).join(' · ')||'확인 불가',pieces.join('\n\n'));
  };
  const system=rows.filter(m=>m.role==='system').map(reportText).join('\n\n');
  return `<section class="delivery"><b>전송 내용 확인</b>
- <p class="hint">${r.useSillyTavernContext?'ST 조립 단계에서 확인한 내용이에요.':'연결에 넘긴 요청 기준이에요. 이후 추가된 자료는 확인할 수 없어요.'} 원문과 일치하는 부분만 집계해요. 항목이 겹치거나 매크로 치환으로 빠질 수 있어요.</p>
- ${block('RP 프리셋', (meta.preset||'이름 확인 불가')+(system?' · 시스템 메시지 전체 (추정)':''),system)}
+ <p class="hint">${r.useSillyTavernContext?'ST 조립 단계에서 확인한 내용이에요.':'연결에 넘긴 요청 기준이에요. 이후 추가된 자료는 확인할 수 없어요.'} 항목별 수치는 일치한 원문의 글자 수로 추정해요. 겹치는 내용이나 매크로 치환 때문에 합계와 다를 수 있어요.</p>
+ ${block('RP 프리셋', (meta.preset||'이름 확인 불가')+(system?' · 시스템 메시지 전체 ('+tokens(SideExtras.tokens(system))+', 다른 자료 포함)':''),system)}
  ${part('card','캐릭터 카드')}${part('persona','페르소나')}
  ${part('lore','월드인포',r.lore?r.lore.reduce((n,b)=>n+b.entries.length,0)+(r.autoLore?'개 활성화':'개 선택'):'')}
- ${part('dialogue','본편 대화',h?h.after+'개 조립 전':'')}
+ ${part('dialogue','본편 대화',h?'조립 전 '+h.after+'개':'')}
  ${part('summary','본편 요약',h?.canonMode==='only'?'제외':'')}
  ${part('article','아티클 전문',h?.parts?h.parts.full+'편':'')}
  ${part('recap','아티클 요약',h?.parts?h.parts.summarized+'편 · 생략 '+h.parts.omitted+'편':'')}

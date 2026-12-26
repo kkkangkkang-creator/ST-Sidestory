@@ -223,13 +223,20 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
     function isolateMemories(chat,p,extensions){
         if(!Array.isArray(p.history.memories))return;
         const values=extensions.filter(e=>e.memory).map(e=>e.text).sort((a,b)=>b.length-a.length);
+        const live=currentChat().metadata.summary;
+        const dialogue=new Set(p.historyTurns.map(t=>t.content));
         for(let i=chat.length-1;i>=0;i--){
             const row=chat[i];
-            if(typeof row.content!=='string'||row.content.includes(p.input)||row.content.startsWith('[Article ')||p.historyTurns.some(t=>t.content===row.content))continue;
+            if(typeof row.content!=='string'||row.content.includes(p.input)||row.content.startsWith('[Article ')||dialogue.has(row.content))continue;
             let content=row.content;
+            if(row.role==='system'&&live&&content.trim()===live.trim())content='';
             for(const value of values){
                 if(content.trim()===value.trim())content='';
-                else if(row.role==='system'&&value.trim().length>=8)content=content.replaceAll(value,'');
+                else if(row.role==='system'){
+                    const trimmed=value.trim();
+                    if(trimmed.length>=8)content=content.replaceAll(value,'');
+                    else content=content.split('\n').filter(line=>line.trim()!==trimmed).join('\n');
+                }
             }
             if(content!==row.content){
                 if(content.trim())chat[i]={...row,content};

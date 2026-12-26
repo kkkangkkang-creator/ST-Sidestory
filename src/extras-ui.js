@@ -20,7 +20,8 @@ async function sendGeneration(payload,options,kind,onText=()=>{},counter=stHost.
  if(payload.recordId){
   entry.output=text;
   try{
-   if(entry.finalPrompt)entry.diagnostics.finalTokens=await counter.messages(entry.finalPrompt.map(m=>({content:reportText(m)})));
+   // One count for the whole prompt instead of a tokenizer round trip per message.
+   if(entry.finalPrompt)entry.diagnostics.finalTokens=await counter.text(entry.finalPrompt.map(reportText).join('\n'))+8*entry.finalPrompt.length+3;
    entry.diagnostics.outputTokens=await counter.text(text);
    entry.diagnostics.tokenizer=counter.info();
   }catch{ /* Keep the received result even if the diagnostic count failed. */ }

@@ -75,3 +75,16 @@ test('original settings preserve selected instructions, auxiliary turns and cano
  const saved=C.replaySettings(r);assert.equal(saved.lengthPreset,'long');assert.equal(saved.prompts.story,'SAVED PROMPT');
  assert.equal(C.auxiliaryTurns(saved)[1].content,'TWO');assert.equal(C.canonMode(r),'live');assert.deepEqual(r.origin,record.origin);
 });
+test('quick requests carry writing options across rooms without carrying the source room',()=>{
+ const q={id:'one',name:'첫인상',request:'{{char}} / {{USER}}',preset:'p',mode:'story',lengthPreset:'long',language:'中文',tone:'dry',notes:'A',pcControl:false,manualSummary:'PRIVATE',loreIds:['other']};
+ const s=C.settings({mode:'analysis',request:'DRAFT',manualSummary:'LOCAL',loreIds:['here'],quickRequests:[q,q,{},null],instructionPresets:[{id:'p',mode:'story',name:'P',prompt:'P TEXT'}]});
+ const copy=C.settings(JSON.parse(JSON.stringify(s)));assert.equal(copy.quickRequests.length,1);
+ const [clean]=copy.quickRequests;assert(!('manualSummary' in clean));assert(!('loreIds' in clean));
+ const options=C.withQuickRequest(copy,clean);
+ assert.equal(copy.mode,'analysis');assert.equal(copy.request,'DRAFT');
+ assert.equal(options.language,'中文');assert.equal(options.notes,'A');assert.equal(options.pcControl,false);
+ assert.equal(options.prompts.story,'P TEXT');assert.equal(options.manualSummary,'LOCAL');assert.deepEqual(options.loreIds,['here']);
+ assert.equal(C.expandNames(options.request,{char:'$&',user:'U'}),'$& / U');
+ assert(!('quickRequests' in C.recordSettings(options)));
+ assert.throws(()=>C.withQuickRequest(C.settings(),clean),/프리셋/);
+});

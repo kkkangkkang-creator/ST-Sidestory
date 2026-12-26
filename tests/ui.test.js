@@ -77,6 +77,32 @@ test('full UI with ST adapter: initialize, select references, generate, archive,
  auxInput('user','UNSAVED');click('#prompt-revert');assert.equal($('[data-aux=user]').value,'A calm scene.');
  auxInput('enabled',false);click('#instruction-preset-save');await wait(()=>!c.extensionSettings.st_sidestory.instructionPresets.find(p=>p.id===preset.id).auxDialogue.enabled);
  assert.equal(c.extensionSettings.st_sidestory.instructionPresets.find(p=>p.id===preset.id).auxDialogue.user,'A calm scene.');
+ // A QR can run while a different unsent draft is on screen. It must not overwrite that draft.
+ window.innerWidth=360;window.innerHeight=740;
+ await openCompose();click('[data-mode=story]');
+ const type=(selector,value)=>{const t=$(selector);assert(t,selector);t.value=value;t.dispatchEvent(new window.Event('input',{bubbles:true}));};
+ type('#request','UNSENT');
+ click('[data-sheet=quick]');click('[data-qr=new]');type('#qr-name','Test QR');type('#qr-request','{{char}} and {{user}}');click('[data-qr=save]');
+ assert($('.qr-item').textContent.includes('Test QR'));click('[data-qr=edit]');type('#qr-name','Renamed');click('[data-qr=save]');
+ assert($('.qr-item').textContent.includes('Renamed'));
+ c.name2='Alice';c.name1='Pat';c.chatMetadata.summary='TIME ONE';
+ c.eventTypes.CHAT_COMPLETION_PROMPT_READY='ready';
+ c.generateQuietPrompt=async()=>{
+  const copy=structuredClone(c.chat);await globalThis.sideStoryGenerateInterceptor(copy,0,()=>{},'quiet');
+  const rows=copy.map(m=>({role:m.is_user?'user':'assistant',content:m.mes}));
+  await events.get('ready')({chat:rows});calls.push(rows.map(m=>m.content).join('\n'));return 'QR OUTPUT';
+ };
+ const sendAndWait=async selector=>{const n=records.size;click(selector);await wait(()=>records.size===n+1&&idle());return calls.at(-1);};
+ const called=await sendAndWait('[data-qr=run]');assert(called.includes('Alice and Pat'));assert(!called.includes('UNSENT'));
+ click('[data-sheet=more]');click('[data-sheet=delivery]');assert($('.delivery').textContent.includes('QR OUTPUT'));assert($('.delivery').textContent.includes('Alice and Pat'));click('.sheet-head [data-sheet-close]');
+ c.chat.push({name:'A',mes:'FUTURE',send_date:5});c.chatMetadata.summary='TIME TWO';
+ const start=await sendAndWait('#continue');assert(start.includes('TIME ONE'));assert(!start.includes('FUTURE'));assert(!start.includes('TIME TWO'));
+ const selectCanon=mode=>{click('[data-sheet=references]');click('[data-canon='+mode+']');click('#close-references-done');};
+ selectCanon('live');const live=await sendAndWait('#continue');assert(live.includes('TIME TWO'));assert(live.includes('FUTURE'));
+ selectCanon('only');const only=await sendAndWait('#continue');assert(!only.includes('TIME TWO'));assert(!only.includes('FUTURE'));assert(only.includes('[Article 3]'));
+ selectCanon('start');const back=await sendAndWait('#continue');assert(back.includes('TIME ONE'));assert(!back.includes('TIME TWO'));
+ await openCompose();assert.equal($('#request').value,'UNSENT');click('.qr-scroll [data-qr=load]');assert.equal($('#request').value,'{{char}} and {{user}}');
+ click('[data-sheet=quick]');click('[data-qr=edit]');click('[data-qr=delete]');click('#side-dialog-confirm');await wait(()=>!$('.qr-item')&&!$('.qr-scroll'));
  h.cleanup();await new Promise(r=>setTimeout(r,5));assert(saved);assert.equal(document.querySelector('#st-sidestory-root'),null);assert.equal(document.querySelector('#side-story-wand'),null);
 });
 

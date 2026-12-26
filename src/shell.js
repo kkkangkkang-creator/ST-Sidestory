@@ -51,7 +51,7 @@ function composeScreen(){const facet=s.mode==='facet',inner=isInner();
  const cell=knobSelect;
  const knobItems=[innerKnobs(),`${cell('분량','lengthPreset',LENGTHS)}${C.TIMELINE_MODES.has(s.mode)?cell('시점','timeline',Object.entries(C.TIMELINE_LABELS)):''}${cell('언어','language',LANGUAGES)}`].join(''),knobCount=(knobItems.match(/class="knob"/g)||[]).length;
  const knobs=`<div class="knobs grid-${knobCount>3?2:knobCount}">${knobItems}</div>`;
- const regular=`${innerOptions()}<div class="ask"><label class="label" for="request">${inner?'무엇을 물어볼까요?':'무엇을 쓸까요?'}</label><textarea id="request" data-setting="request" rows="5" placeholder="${E('예) '+((examples[s.mode]||[])[0]||''))}">${E(s.request)}</textarea>${recentRow}</div>${knobs}`;
+ const regular=`${qrStrip()}${innerOptions()}<div class="ask"><label class="label" for="request">${inner?'무엇을 물어볼까요?':'무엇을 쓸까요?'}</label><textarea id="request" data-setting="request" rows="5" placeholder="${E('예) '+((examples[s.mode]||[])[0]||''))}">${E(s.request)}</textarea>${recentRow}</div>${knobs}`;
  const body=facet?`${facetWorkspaceTabs()}${s.facetWorkspace==='identity'?facetExtractInputs():facetInputs()}`:regular;
  const rows=facet&&s.facetWorkspace==='au'?'':composeRows();
  const label=facet?(s.facetWorkspace==='identity'?'핵심정보 추출':'AU 생성하기'):'생성하기';
@@ -107,7 +107,7 @@ function replaySelector(){
  return `<div class="stack"><span class="label">생성 설정</span><div class="seg"><button data-replay="saved" ${current.settings?'':'disabled'} aria-pressed="${saved}">기존 설정</button><button data-replay="current" aria-pressed="${!saved}">현재 설정</button></div>
  ${saved?`<p class="hint">${E([CANON_LABELS[C.canonMode(current)],current.settings.language,current.settings.stPreset||'현재 RP 프리셋'].filter(Boolean).join(' · '))} · 저장한 지침과 조건을 다시 써요. RP 프리셋 내용과 카드는 현재 버전을 사용해요.</p>`:canonSelector()}</div>`;
 }
-function continueBar(note='',placeholder='다음 내용 · 비우면 자연스럽게 이어요'){const mode=continuationMode||current.mode;return `<div class="continue">${note}<div class="continue-opts"><button class="opt" data-sheet="continue-options">형식 <b>${E(kindLabel(mode))}</b></button><button class="opt" data-sheet="continue-options">분량 <b>${lengthLabel()}</b></button><button class="opt" data-sheet="references">본편 <b>${CANON_LABELS[selectedCanon()]}</b></button></div><div class="continue-row"><textarea id="followup" rows="1" placeholder="${E(placeholder)}">${E(followDraft)}</textarea><button id="continue" class="send" aria-label="이어쓰기" ${busy?'disabled':''}>${icon('up')}</button></div></div>`;}
+function continueBar(note='',placeholder='다음 내용 · 비우면 자연스럽게 이어요'){const mode=continuationMode||current.mode;return `<div class="continue">${note}<div class="continue-opts"><button class="opt" data-sheet="continue-options">형식 <b>${E(kindLabel(mode))}</b></button><button class="opt" data-sheet="continue-options">분량 <b>${lengthLabel()}</b></button><button class="opt" data-sheet="references">본편 <b>${selectedCanon()==='live'?'현재':CANON_LABELS[selectedCanon()]}</b></button></div><div class="continue-row"><textarea id="followup" rows="1" placeholder="${E(placeholder)}">${E(followDraft)}</textarea><button id="continue" class="send" aria-label="이어쓰기" ${busy?'disabled':''}>${icon('up')}</button></div></div>`;}
 function followupText(action){return String((action==='continue'?($('followup')?.value??followDraft):rewriteDraft)||'').trim();}
 
 /* ---------- versions of one part (rewrites and edits hang off the part they replace) */
@@ -116,7 +116,7 @@ function versionsOf(record){if(!record)return [];let base=record;for(let g=0;g<5
 /* ---------- sheets */
 const KEEP_SHEET=new Set(['preview-lore','digest-save','digest-clear','series-select-mode','fr-apply','linked-picks','clear-picks','series-rename','rewrite','revise','close-references-done']);
 function paintSheet(){const el=$('sheet-root');if(el)SideMorph.patch(el,sheetView());else render();}
-function openSheet(name,back=''){if(name==='rewrite')rewriteSettings=current?.settings?'saved':'current';if(name==='lore'){loreQuery='';loreFilter='all';}sheet=name;sheetBack=back;paintSheet();stHost.setTimeout(()=>root.querySelector('.sheet [data-sheet-close]')?.focus({preventScroll:true}),0);if(name==='lore')loadLoreEntries({force:true});}
+function openSheet(name,back=''){if(name==='quick')qrDraft=null;if(name==='rewrite')rewriteSettings=current?.settings?'saved':'current';if(name==='lore'){loreQuery='';loreFilter='all';}sheet=name;sheetBack=back;paintSheet();stHost.setTimeout(()=>root.querySelector('.sheet [data-sheet-close]')?.focus({preventScroll:true}),0);if(name==='lore')loadLoreEntries({force:true});}
 function closeSheet(){seriesSelection=null;const affectsMain=['references','conditions','preset','lore','continue-options','history'].includes(sheet)||['references','conditions'].includes(sheetBack);sheet='';sheetBack='';if(affectsMain)render();else paintSheet();}
 function shellInput(t){if(t.id==='rewrite-note')rewriteDraft=t.value;if(t.id==='followup'){followDraft=t.value;t.style.height='auto';t.style.height=Math.min(160,Math.max(44,t.scrollHeight||44))+'px';}if(t.id==='history-search'){historyQuery=t.value;const list=root.querySelector('.hlist');if(list)list.innerHTML=historyRows();}}
 function sheetView(){if(!sheet)return '';const v=sheetContent();if(!v)return '';const [title,body,foot='',cls='']=v;
@@ -139,6 +139,8 @@ function sheetContent(){
  case 'translation-rules':return trRulesOwner?['번역 추가 규칙 · '+rulesOwnerLabel(trRulesOwner),rulesBody(),'<button id="rules-save" class="btn primary wide">저장</button>','tall']:null;
  case 'recap-edit':return current?['숨김 요약',recapBody(),'<button id="recap-save" class="btn primary wide">저장</button>','tall']:null;
  case 'find-replace':return current?['찾아 바꾸기',findReplaceBody(),`<button id="fr-apply" class="btn primary wide">바꾸기</button>`]:null;
+ case 'quick':return qrManager();
+ case 'quick-edit':return qrEditor();
  case 'history':return ['지난 요청',historyBody()];
  case 'preset':{const names=stHost.presetNames?.()||[],cur=stHost.currentPresetName?.()||'';const missing=s.stPreset&&!names.includes(s.stPreset);const choice=(v,label,sub='')=>`<button class="row choice" data-st-preset="${E(v)}" aria-pressed="${(s.stPreset||'')===v}"><span class="grow">${E(label)}${sub?`<small>${E(sub)}</small>`:''}</span>${(s.stPreset||'')===v?icon('check'):''}</button>`;
   return ['RP 프리셋',`<p class="hint">고른 프리셋으로 잠깐 바꿔 생성하고, 끝나면 원래 프리셋으로 되돌려요. 그동안 본편 전송은 막혀요. 현재 실리태번 연결에서만 적용돼요.</p><div class="group">${choice('','현재 프리셋 따르기',cur)}${missing?choice(s.stPreset,s.stPreset,'찾을 수 없음'):''}${names.map(n=>choice(n,n)).join('')}</div>`];}
@@ -241,10 +243,10 @@ function promptEditor(){const activeId=s.activeInstructionPresetIds?.[promptTab]
 function legacyScreen(){const tab=page;queueMicrotask(()=>{if(page===tab){settingsTab=tab;page='settings';render();}});return '';}
 
 /* ---------- generation entry: remembers what is being written so the right screen can show it */
-async function run(action){const before=current,label=action==='continue'?followupText('continue'):action==='new'?(s.mode==='facet'?'AU':s.request.trim()):(rewriteDraft.trim()||before?.instruction||before?.title||'');
+async function run(action,quick=null){const before=current,label=action==='continue'?followupText('continue'):action==='new'?(s.mode==='facet'?'AU':(quick||s).request.trim()):(rewriteDraft.trim()||before?.instruction||before?.title||'');
  pending={action:['continue','revise','regenerate'].includes(action)&&before?action:'new',thread:['continue','revise','regenerate'].includes(action)&&before?threadKey(before):'',from:before?.id||'',label:label.slice(0,120)};
  sheet='';sheetBack='';
- try{await generate(action);}finally{const browsed=!!pending?.browsing,fresh=current&&current.id!==before?.id;pending=null;if(fresh){if(action==='continue')followDraft='';if(['revise','regenerate'].includes(action))rewriteDraft='';}else if(!browsed&&['new','facet-extract'].includes(action)&&page==='create')mobilePane='compose';if(alive)render();}}
+ try{await generate(action,quick);}finally{const browsed=!!pending?.browsing,fresh=current&&current.id!==before?.id;pending=null;if(fresh){if(action==='continue')followDraft='';if(['revise','regenerate'].includes(action))rewriteDraft='';}else if(!browsed&&['new','facet-extract'].includes(action)&&page==='create')mobilePane='compose';if(alive)render();}}
 
 const auxDrafts=new Map();
 function auxDraft(mode=promptTab){const p=activeInstructionPreset(mode);return C.cleanAux(auxDrafts.get(p?.id)||p?.auxDialogue);}

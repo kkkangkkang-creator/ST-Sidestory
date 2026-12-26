@@ -126,7 +126,7 @@ async function collectFacetRelationshipEvidence(options,chat,target,signal,count
  return summary.length||evidence.dialogue.length?evidence:null;
 }
 
-async function generate(action='new'){
+async function generate(action='new',quick=null){
  if(busy)return;
  if(action==='facet-approve'){const source=current;await saveFacetIdentity();if(current?.id!==source?.id)return;}
  if(!chatId||chatId!==activeChat()){say('현재 채팅에서 요술봉 메뉴로 다시 열어 주세요.',true);return;}
@@ -134,7 +134,7 @@ async function generate(action='new'){
  if(action!=='new'&&!extract&&!previous)return;
  const viewIdAtStart=current?.id||null,viewEpochAtStart=viewEpoch,before=current;
  const replay=['regenerate','revise'].includes(action)&&previous?.mode!=='facet'&&rewriteSettings==='saved'&&previous?.settings;
- const options=replay?C.replaySettings(previous):referenceOptions();if(extract){options.mode='facet';options.facet.target=s.facetIdentityTarget;options.facet.relation=s.facetIdentityRelation;}
+ const options=quick||(replay?C.replaySettings(previous):referenceOptions());if(extract){options.mode='facet';options.facet.target=s.facetIdentityTarget;options.facet.relation=s.facetIdentityRelation;}
  if(previous)options.mode=action==='continue'&&(continuationMode in C.MODES)?continuationMode:previous.mode;
  if(action==='continue'){const knobs=continueKnobValues(options.mode);if(knobs)for(const k of CONTINUE_KNOBS[options.mode==='think'?'speak':options.mode])options[k]=knobs[k];}
  if(action==='continue'&&(previous?.mode==='facet'||options.mode==='facet')){say('다면은 이어쓰기를 지원하지 않아요. 수정 요청을 사용해 주세요.');return;}
@@ -153,12 +153,18 @@ async function generate(action='new'){
   if(baseAction!=='new'&&!parent)baseAction='new';
  }
  const legacyInstruction=r=>r?.instruction??(r?.action==='continue'?r.title:r?.request);
- const task=extract?'원본 핵심정보 추출':action==='new'?(options.mode==='facet'?options.facet.au.trim():s.request.trim()):regular&&action==='regenerate'?(legacyInstruction(previous?.action==='regenerate'?previous:source)||legacyInstruction(source)||'')+(rewriteNote.trim()?'\n\n추가로 반영할 점: '+rewriteNote.trim():''):['regenerate','facet-replan','facet-approve'].includes(action)?previous.request:
+ let task=extract?'원본 핵심정보 추출':action==='new'?(options.mode==='facet'?options.facet.au.trim():options.request.trim()):regular&&action==='regenerate'?(legacyInstruction(previous?.action==='regenerate'?previous:source)||legacyInstruction(source)||'')+(rewriteNote.trim()?'\n\n추가로 반영할 점: '+rewriteNote.trim():''):['regenerate','facet-replan','facet-approve'].includes(action)?previous.request:
   followupText(action)||(action==='continue'?'앞의 결과를 바탕으로 다음 내용을 이어서 작성해줘.':'요청한 내용을 유지하면서 완전한 결과로 다시 만들어줘.');
  if(!task){say('보고 싶은 내용을 한 줄 적어 주세요.');$('request')?.focus();return;}
  if(previous&&previous.chatId!==target){say('다른 채팅에서 만든 아티클은 이 채팅에서 이어 쓸 수 없어요.',true);return;}
  if(options.mode==='think'){say('이전 생각하기 기록은 읽기와 저장만 지원해요.');return;}
- if(action==='new'&&options.mode!=='facet'){C.rememberInput(s,task,{chatId:target,characterIds:s.characterIds});persist();}
+ if(action==='new'&&options.mode!=='facet'){const history=quick?{...quick,inputHistory:s.inputHistory}:s;
+  C.rememberInput(history,task,{chatId:target,characterIds:s.characterIds});s.inputHistory=history.inputHistory;persist();}
+ if(regular){
+  const ctx=SillyTavern.getContext(),names={char:ctx.name2||characters.find(c=>c.id===options.characterIds[0])?.data?.name,user:ctx.name1||userName()};
+  task=C.expandNames(task,names);
+  for(const key of ['tone','notes'])options[key]=C.expandNames(options[key],names);
+ }
  let selectedIdentity=null;
  if(options.mode==='facet'&&action==='new'){
   try{selectedIdentity=facetSourcePlan(options.facet.target,options.facet.relation);}
