@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {parseHTML,DOMParser} from '../test-runtime/linkedom.mjs';
 import {createSTHost} from '../src/st-host.js';
 
-async function boot(settings){
+async function boot(settings,article){
  const {window,document}=parseHTML('<html><body><div id="extensionsMenu"></div></body></html>');
  window.innerWidth=400;window.innerHeight=800;window.matchMedia=()=>({matches:false});
  const cache=new Map(),storage={getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v),removeItem:k=>cache.delete(k)};
@@ -13,7 +13,7 @@ async function boot(settings){
  const db={close(){},transaction(){let count=0;const tx={};function req(fn){count++;const r={};setTimeout(()=>{r.result=fn();r.onsuccess?.();count--;setTimeout(()=>{if(!count)tx.oncomplete?.();},0);},0);return r;}tx.objectStore=()=>({getAll:()=>req(()=>[...records.values()]),put:v=>req(()=>records.set(v.id,structuredClone(v))),delete:id=>req(()=>records.delete(id))});return tx;}};
  globalThis.indexedDB={open(){const r={};setTimeout(()=>{r.result=db;r.onsuccess?.();},0);return r;}};
  const events=new Map(),sent=[];let finishGeneration,live=0,peak=0,limited=false;
- const story=Array.from({length:12},(_,i)=>`Paragraph ${i} walks along the quiet harbour where the boats sleep under grey skies and gulls.`).join('\n\n');
+ const story=article??Array.from({length:12},(_,i)=>`Paragraph ${i} walks along the quiet harbour where the boats sleep under grey skies and gulls.`).join('\n\n');
  const c={chatId:'current',characterId:0,groupId:null,characters:[{avatar:'a.png',name:'A',data:{name:'A',description:''}}],chat:[{name:'A',mes:'HELLO',is_user:false}],chatMetadata:{},powerUserSettings:{personas:{'u.png':'U'},persona_descriptions:{}},name1:'U',mainApi:'openai',
   extensionSettings:{st_sidestory:{mode:'story',translationMaxTokens:512,translationConnectionId:'fast',...settings},connectionManager:{profiles:[{id:'fast',name:'Fast',api:'openai'}]}},saveSettingsDebounced(){},
   generateQuietPrompt:async()=>new Promise(resolve=>finishGeneration=resolve),getTokenCountAsync:async t=>Math.ceil(t.length/3),getTokenizerModel:()=>'m',eventTypes:{CHAT_CHANGED:'chat',WORLDINFO_ENTRIES_LOADED:'lore'},eventSource:{on(k,f){events.set(k,f);},removeListener(k){events.delete(k);}},
@@ -59,4 +59,17 @@ test('smooth mode goes one chunk at a time and shows each the end of the previou
  t.click('[data-page=settings]');t.click('[data-settings-tab=translation]');assert.equal(t.$('[data-translation-flow=smooth]').getAttribute('aria-pressed'),'true');assert.equal(t.$('[data-setting=translationParallel]'),null);
  t.click('[data-translation-flow=fast]');assert(t.$('[data-setting=translationParallel]'));
  t.h.cleanup();await new Promise(r=>setTimeout(r,5));
+});
+
+test('parallelism is a ceiling and does not manufacture extra calls',async()=>{
+ const story=n=>Array.from({length:n},(_,i)=>'P'+i+' '+('A quiet forest. '.repeat(18))).join('\n\n');
+ const short=await boot({translationMaxTokens:20000,translationParallel:3},story(20));
+ assert.equal(short.sent.length,1);
+ assert.equal(short.record().translationView.batches,1);
+ short.h.cleanup();
+ const long=await boot({translationMaxTokens:20000,translationParallel:2},story(90));
+ assert.equal(long.sent.length,3);
+ assert.equal(long.peak(),2);
+ assert.equal((long.record().translationView.content.match(/번역 ⟦/g)||[]).length,90);
+ long.h.cleanup();
 });

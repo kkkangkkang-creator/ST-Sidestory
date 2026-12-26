@@ -36,8 +36,109 @@ function parseTranslation(raw,items){let data;try{data=JSON.parse(raw.trim().rep
   if(mode==='visual'){const obj=JSON.parse(content.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,'')),items=[],slots=[];const keys=new Set(['title','subtitle','owner','label','by','meta','body','speaker','text']);function walk(o){for(const [k,v]of Object.entries(o)){if(typeof v==='string'&&keys.has(k)&&v.trim()){items.push({id:items.length,text:v});slots.push([o,k]);}else if(v&&typeof v==='object')walk(v);}}walk(obj);return {items,finish:map=>{slots.forEach(([o,k],i)=>o[k]=map.get(i));return JSON.stringify(obj,null,2);}};}
   const items=content.split(/(\n\s*\n)/).map((text,id)=>({id,text})).filter(x=>x.text.trim());const parts=content.split(/(\n\s*\n)/);return {items,finish:map=>parts.map((p,i)=>map.has(i)?map.get(i):p).join('')};
  }
- function splitItem(item,budget){const parts=[];let rest=item.text,part=0;while(tokens(rest)+20>budget){let low=1,high=rest.length;while(low<high){const mid=Math.ceil((low+high)/2);if(tokens(rest.slice(0,mid))+20<=budget)low=mid;else high=mid-1;}let cut=low,floor=Math.floor(cut*.55),sample=rest.slice(floor,cut);const matches=[...sample.matchAll(/(?:\n+|[.!?。！？]+\s*|\s+)/g)],boundary=matches.at(-1);if(boundary)cut=floor+boundary.index+boundary[0].length;parts.push({id:String(item.id)+':'+part++,sourceId:item.id,text:rest.slice(0,cut)});rest=rest.slice(cut);}parts.push({id:part?String(item.id)+':'+part:item.id,...(part?{sourceId:item.id}:{}),text:rest});return parts;}
- function batches(items,budget){if(budget<=20)throw new Error('번역 입력 한도가 너무 작아요. 한도를 높여 주세요.');const out=[];let group=[],used=0;for(const original of items)for(const item of splitItem(original,budget)){const cost=tokens(item.text)+20;if(group.length&&used+cost>budget){out.push(group);group=[];used=0;}group.push(item);used+=cost;}if(group.length)out.push(group);return out;}
+ // The target is a latency preference. Only the per-request budget can
+ // force a split inside a sentence. Concurrency is handled by the sender.
+ const TRANSLATION_TARGET=3000;
+ function sentenceCuts(text){
+  const cuts=[];
+  // Keep closing quotes and trailing whitespace on the preceding side.
+  // Segmenter also recognizes periods in numbers and many abbreviations.
+  if(typeof Intl?.Segmenter==='function'){
+   const segmenter=new Intl.Segmenter(undefined,{granularity:'sentence'});
+   for(const {index,segment} of segmenter.segment(text)){
+    const end=index+segment.length;
+    if(end>=text.length)break;
+    if(/\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|e\.g|i\.e|[A-Z])\.\s*$/u.test(segment))continue;
+    if(/["'”’]\s*$/u.test(segment)&&/^[a-z]/.test(text[end]))continue;
+    if(/[.!?。！？…]["'”’»」』】)\]]*\s*$/u.test(segment))cuts.push(end);
+   }
+  }else{
+   for(const m of text.matchAll(/(?:[.!?]+["'”’»)\]]*(?:\s+|$)|[。！？]+[」』】”’]*\s*)/gu))cuts.push(m.index+m[0].length);
+  }
+  return cuts;
+ }
+ function nearestCut(text,at,cuts){
+  let best=0;
+  const start=text.length-text.trimStart().length,stop=text.trimEnd().length;
+  for(const end of cuts){
+   if(end<=start||end>=stop||(best&&Math.abs(end-at)>=Math.abs(best-at)))continue;
+   best=end;
+  }
+  return best;
+ }
+ function forcedCut(text,at){
+  // A single sentence exceeds the configured safety budget. Prefer clauses
+  // or words before falling back to graphemes, never UTF-16 code units.
+  for(const re of [/[\n,;:，、；：—]+\s*/gu,/\s+/gu]){
+   const cuts=Array.from(text.matchAll(re),m=>m.index+m[0].length);
+   const cut=nearestCut(text,at,cuts);
+   if(cut&&Math.abs(cut-at)<=Math.min(at,text.length-at)*0.65)return cut;
+  }
+  const pieces=typeof Intl?.Segmenter==='function'
+   ?new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(text):text;
+  let pos=0;
+  for(const piece of pieces){
+   pos+=(piece.segment??piece).length;
+   if(pos>=at&&pos<text.length&&text.slice(0,pos).trim()&&text.slice(pos).trim())return pos;
+  }
+  throw new Error('한 글자가 번역 한도를 넘어. 입력이나 출력 한도를 높여 줘.');
+ }
+ function divideTranslation(group,ratio,hard,number,source,body){
+  // Pick a balanced boundary between paragraphs, not a fixed character
+  // index. Inline HTML text nodes are weaker boundaries than block tags.
+  const weights=group.map(item=>tokens(item.text)+6);
+  const total=weights.reduce((a,b)=>a+b,0),goal=total*ratio;
+  let sum=0,split=0,score=Infinity,inside=0,fraction=0;
+  for(let i=0;i<group.length;i++){
+   if(sum<=goal&&goal<sum+weights[i]){
+    inside=i;fraction=(goal-sum)/weights[i];
+   }
+   sum+=weights[i];
+   if(i+1===group.length)break;
+   const gap=group[i].end!=null&&group[i+1].start!=null?source.slice(group[i].end,group[i+1].start):'';
+   const inline=gap&&!/<\/?(?:p|div|li|br|h[1-6]|tr|section|article|blockquote)\b/i.test(gap);
+   const distance=Math.abs(sum-goal)+(inline?total*.15:0);
+   if(distance<score){split=i+1;score=distance;}
+  }
+  const oversized=body*weights[inside]/total>TRANSLATION_TARGET;
+  if(split&&(!oversized||score<=Math.min(goal,total-goal)*.55))return [group.slice(0,split),group.slice(split)];
+
+  // Only look inside a paragraph when it dominates the planned split.
+  const item=group[inside],at=item.text.length*fraction;
+  let cut=nearestCut(item.text,at,sentenceCuts(item.text));
+  if(!cut&&split)return [group.slice(0,split),group.slice(split)];
+  if(!cut&&!hard)return null;
+  if(!cut)cut=forcedCut(item.text,at);
+  const sourceId=item.sourceId??item.id;
+  const piece=text=>({sourceId,id:sourceId+':'+number(),text});
+  return [[...group.slice(0,inside),piece(item.text.slice(0,cut))],
+          [piece(item.text.slice(cut)),...group.slice(inside+1)]];
+ }
+ async function batches(items,{counter,budget,signal,source=''}){
+  if(budget<64)throw new Error('번역 지침에 비해 입력이나 출력 한도가 작아. 한도를 높여 줘.');
+  const chunks=[],pending=items.length?[items]:[];
+  let serial=0;
+  while(pending.length){
+   if(signal?.aborted)throw new DOMException('중단됨','AbortError');
+   const group=pending.pop(),marked=markedSource(group);
+   const cost=await counter.text(marked);
+   // Markers count against real limits but do not turn a short article
+   // with many tiny paragraphs into several requests.
+   const body=cost>TRANSLATION_TARGET?await counter.text(group.map(x=>x.text).join('\n\n')):cost;
+   if(signal?.aborted)throw new DOMException('중단됨','AbortError');
+   const hard=cost>budget||marked.length>490000;
+   const target=group===items?TRANSLATION_TARGET:TRANSLATION_TARGET*1.1;
+   if(!hard&&body<=target){chunks.push(group);continue;}
+   // A little slack avoids a fourth request just above 9k. Check the
+   // actual token count of each child, including any new segment IDs.
+   const count=Math.max(2,Math.ceil(cost/budget),Math.ceil(marked.length/490000),Math.ceil(body/(TRANSLATION_TARGET*1.05)));
+   const parts=divideTranslation(group,Math.floor(count/2)/count,hard,()=>serial++,source,body);
+   if(!parts)chunks.push(group);
+   else pending.push(parts[1],parts[0]);
+  }
+  return chunks;
+ }
+
  /** Unique tag names in a text, without any of its content. */
  function structureTags(text){const seen=new Set();for(const m of String(text??'').matchAll(/<\/?([a-zA-Z_][\w:-]{0,40})(?:\s[^<>]{0,200})?\/?>/g)){seen.add(m[1].toLowerCase());if(seen.size>=40)break;}return [...seen];}
  /** A content-free report of what was sent: roles, sizes, tag names and connection facts. Safe to share. */
