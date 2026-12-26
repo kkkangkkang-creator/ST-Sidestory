@@ -960,3 +960,8 @@ select{height:36px}
 .lore-entry-actions button{min-height:38px}
 #lore-preview:not(:empty){background:var(--soft);border-radius:8px;padding:12px}
 .continue-opts{flex-wrap:wrap}
+
+.delivery{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
+.delivery>*{min-width:0;margin:0}
+.delivery summary{cursor:pointer;padding:9px 0;font-size:14px}
+.delivery pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;font:inherit;font-size:13px}

@@ -102,6 +102,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         const plan=pending?.history;
         if(!plan||type!=='quiet'||!Array.isArray(chat))return;
         const report={before:chat.length,anchor:null};
+        if(plan.canonMode)report.canonMode=plan.canonMode;
         let keep=chat.map((_,k)=>k);
         if(plan.exclude)keep=[];
         else {
@@ -111,6 +112,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
                 const cut=resolveAnchor(plan.anchor);
                 report.anchor=cut>=0&&visible.length===chat.length?'applied':'missing';
                 if(report.anchor==='applied')keep=keep.filter(k=>visible[k]<=cut);
+                else if(plan.strictAnchor)keep=[];
             }
             if(Number.isInteger(plan.limit)&&plan.limit>=0)keep=keep.slice(Math.max(0,keep.length-plan.limit));
         }
@@ -216,9 +218,55 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
     }
     // ST has already placed preset blocks and trimmed the history. Never relocate the user
     // input past the post-history instructions or reinsert trimmed dialogue.
+    // Only touch recognized memory blocks in ST's assembled copy. Never update
+    // extensionPrompts, chat metadata or the active preset to switch timelines.
+    function isolateMemories(chat,p,extensions){
+        if(!Array.isArray(p.history.memories))return;
+        const values=extensions.filter(e=>e.memory).map(e=>e.text).sort((a,b)=>b.length-a.length);
+        for(let i=chat.length-1;i>=0;i--){
+            const row=chat[i];
+            if(typeof row.content!=='string'||row.content.includes(p.input)||row.content.startsWith('[Article ')||p.historyTurns.some(t=>t.content===row.content))continue;
+            let content=row.content;
+            for(const value of values){
+                if(content.trim()===value.trim())content='';
+                else if(row.role==='system'&&value.trim().length>=8)content=content.replaceAll(value,'');
+            }
+            if(content!==row.content){
+                if(content.trim())chat[i]={...row,content};
+                else chat.splice(i,1);
+            }
+        }
+    }
+    // Exact spans in the captured prompt. Keep offsets instead of additional
+    // copies of cards, dialogue and private memory in the request cache.
+    function inspectSources(p,chat){
+        const rows=chat.map(textOf),plan=p.history,groups={};
+        const find=(key,values)=>{
+            const spans=[];
+            for(const value of new Set(values)){
+                if(!value||typeof value!=='string'||!value.trim())continue;
+                const i=rows.findIndex(t=>t.includes(value));
+                if(i<0)continue;
+                spans.push([i,rows[i].indexOf(value),value.length]);
+            }
+            groups[key]=spans;
+        };
+        const ids=linked();
+        find('card',cards().filter(x=>ids.includes(x.id)).flatMap(x=>['description','personality','scenario','mes_example'].map(k=>x.data[k])));
+        find('persona',players().filter(x=>x.id===currentPersona()).map(x=>x.data.description));
+        find('lore',plan.lore?.flatMap(b=>b.entries.map(e=>JSON.stringify(e)))||p.loreContents||[]);
+        find('dialogue',p.historyTurns.map(t=>t.content));
+        find('summary',[plan.manual,plan.summary,...(p.memories||[]).map(m=>m.text)]);
+        find('article',(plan.append||[]).map(t=>t.content));
+        find('recap',rows.filter(t=>t.startsWith('[Article summaries]')));
+        find('input',[p.input]);
+        return groups;
+    }
     async function auditHistory(data,signal){
         const p=pending,plan=p.history,chat=data.chat,c=get();
         if(!p.input||!p.historyReport)throw Error('ST가 채팅 기록을 구성하지 못했어요. 확장을 새로고침해 주세요.');
+        const extensions=extensionPrompts().map(e=>({...e,text:c.substituteParams?c.substituteParams(e.text):e.text}));
+        isolateMemories(chat,p,extensions);
         const contains=(m,value)=>textOf(m).replace(/\r/g,'').includes(value.replace(/\r/g,''));
         const at=chat.findLastIndex(m=>m.role==='user'&&contains(m,p.input));
         if(at<0)throw Error('요청이 채팅 기록에서 빠졌어요. 프리셋의 Chat History와 컨텍스트 한도를 확인해 주세요.');
@@ -232,12 +280,19 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
             if(!value||full.includes(value)||refs.some(r=>r.content.includes(value)))return false;
             refs.push({role:'assistant',content:'['+label+']\n'+value});return true;
         };
-        p.extensionReport=extensionPrompts().map(x=>{
-            const text=c.substituteParams?c.substituteParams(x.text):x.text;
+        p.memories=plan.memories||[];
+        p.extensionReport=extensions.map(x=>{
+            const text=x.text;
+            if(x.memory&&Array.isArray(plan.memories)){
+                const saved=plan.memories.find(m=>m.key===x.key);
+                return {key:x.key,label:x.label,memory:true,length:saved?.text.length||0,included:!!saved,forced:false};
+            }
             const found=reported(text,full);
             const forced=!found&&force.has(x.key)&&push(x.label,text);
+            if(x.memory&&(found||forced))p.memories.push({key:x.key,text});
             return {key:x.key,label:x.label,memory:x.memory,length:x.text.length,included:found||forced,forced};
         });
+        for(const m of plan.memories||[])push('Chat summary',m.text);
         if(plan.summary&&!reported(plan.summary,full))push('Chat summary',plan.summary);
         const parts=plan.append||[],retained=parts.map((m,i)=>before.findIndex(r=>r.role==='assistant'&&textOf(r).includes('[Article '+(i+1)+']\n')));
         let lost=retained.findIndex(i=>i>=0);
@@ -282,6 +337,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         if(refs.length)chat.splice(historyStart,0,...refs);
         report.inputIndex=at+refs.length-remove.length;
         p.finalPrompt=structuredClone(chat);
+        try{p.sources=inspectSources(p,chat);}catch{ /* diagnostics must not break generation */ }
     }
     function shapePrompt(data) {
         if(!pending||data?.dryRun||!Array.isArray(data?.chat))return;
@@ -535,7 +591,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
                     try{return await withPreset(payload.presetName||'',quietRun);}
                     finally{
                         if(shaping)events.removeListener?.(readyEvent,ready);
-                        payload.onPromptReady?.({messages:pending.finalPrompt||null,history:pending.historyReport||null,meta:pending.meta,extensions:pending.extensionReport||null,books:pending.books});
+                        payload.onPromptReady?.({messages:pending.finalPrompt||null,history:pending.historyReport||null,meta:pending.meta,extensions:pending.extensionReport||null,books:pending.books,memories:pending.memories,sources:pending.sources});
                         pending=null;
                     }
                 };
@@ -550,6 +606,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
                             if(!books.has(name))books.set(name,[]);
                             books.get(name).push(String(row.comment||row.uid||'제목 없음'));
                         }
+                        if(pending)pending.loreContents=(rows||[]).map(row=>row.content);
                         if(pending)pending.books=[...books].map(([name,entries])=>({name,entries}));
                     };
                     const observe=qr&&!payload.selectedLoreOnly&&activated&&events?.on&&events?.removeListener;
@@ -564,7 +621,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
                     // the persona, the chat history and the request. Widen the context by exactly the extra reply length.
                     const live=get().chatCompletionSettings,requested=Number(payload.parameters?.maxTokens)||0;
                     const ctx=Number(live?.openai_max_context),own=Number(live?.openai_max_tokens)||0,extra=String(get().mainApi||'')==='openai'&&Number.isFinite(ctx)&&ctx>0?Math.max(0,requested-own):0;
-                    if(pending)pending.meta={...pending.meta,contextSize:Number.isFinite(ctx)?ctx:null,contextWidened:extra};
+                    if(pending)pending.meta={...pending.meta,preset:currentPresetName(),contextSize:Number.isFinite(ctx)?ctx:null,contextWidened:extra};
                     if(extra)live.openai_max_context=ctx+extra;
                     // Streaming: once ST has the final request, send that same request as a stream and stop ST's own copy before it leaves.
                     const afterType=c.eventTypes?.GENERATE_AFTER_DATA,stopST=state.stopGeneration||c.stopGeneration;let streamed=null;

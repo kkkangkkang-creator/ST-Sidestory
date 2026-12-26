@@ -46,3 +46,32 @@ test('partial translation progress and regeneration survive backup',()=>{
  const [copy]=C.backup({kind:'st-sidestory-backup',version:2,records:[record]});
  assert.deepEqual(copy.translationView.partial,partial);assert.equal(copy.baseAction,'continue');assert.deepEqual(copy.translationRecovery.completed,[0]);
 });
+test('start, live and side-only keep preset order, snapshots and article history separate',async()=>{
+ const handlers=new Map(),chat=[{name:'A',mes:'START',send_date:1},{name:'A',mes:'LATER',send_date:2}];
+ const c={mainApi:'openai',chat,extensionPrompts:{'1_memory':{value:'UPDATED MEMORY'}},
+  eventTypes:{CHAT_COMPLETION_PROMPT_READY:'ready'},eventSource:{on:(k,f)=>handlers.set(k,f),removeListener:k=>handlers.delete(k)},
+  generateQuietPrompt:async()=>{
+   const copy=structuredClone(chat);await globalThis.sideStoryGenerateInterceptor(copy,4096,()=>{},'quiet');
+   const rows=copy.map(m=>({role:m.is_user?'user':'assistant',content:m.mes}));
+   await handlers.get('ready')({chat:[{role:'system',content:'BEFORE\nUPDATED MEMORY'},...rows,{role:'system',content:'AFTER'}]});return 'DONE';
+  }};
+ const host=createSTHost({context:()=>c}),anchor={index:0,sendDate:'1',name:'A'};
+ const send=async history=>{
+  let info;await host.generate({useSillyTavernContext:true,onPromptReady:i=>info=i,forceExtensions:['1_memory'],
+   history:{input:'WRITE',append:[{role:'assistant',content:'[Article 1]\nFIRST'}],recaps:['PREV'],...history}});
+  assert.deepEqual(info.sources.article.length,1);
+  return info.messages.map(m=>m.content).join('|');
+ };
+ assert.equal(await send({anchor,strictAnchor:true,memories:[{key:'1_memory',text:'OLD MEMORY'}],summary:'OLD'}),'BEFORE\n|START|[Chat summary]\nOLD MEMORY|[Article 1]\nFIRST|WRITE|AFTER');
+ assert.equal(await send({summary:'UPDATED MEMORY'}),'BEFORE\nUPDATED MEMORY|START|LATER|[Article 1]\nFIRST|WRITE|AFTER');
+ assert.equal(await send({exclude:true,memories:[]}),'BEFORE\n|[Article 1]\nFIRST|WRITE|AFTER');
+ assert.equal(await send({anchor:{...anchor,sendDate:'lost'},strictAnchor:true,memories:[]}),'BEFORE\n|[Article 1]\nFIRST|WRITE|AFTER');
+ assert.equal(chat.length,2);assert.equal(c.extensionPrompts['1_memory'].value,'UPDATED MEMORY');host.cleanup();
+});
+test('original settings preserve selected instructions, auxiliary turns and canon after restore',()=>{
+ const s=C.settings({mode:'story',instructionPresets:[{id:'p',name:'saved',mode:'story',prompt:'SAVED PROMPT',auxDialogue:{enabled:true,assistant:'ONE',user:'TWO'}}],activeInstructionPresetIds:{story:'p'},lengthPreset:'long'});
+ const record={id:'r',title:'story',mode:'story',content:'body',settings:C.recordSettings(s),canonMode:'live',origin:{summary:'INITIAL',manual:'NOTE',memories:[]}};
+ const [r]=C.backup({kind:'st-sidestory-backup',version:2,records:[record]});
+ const saved=C.replaySettings(r);assert.equal(saved.lengthPreset,'long');assert.equal(saved.prompts.story,'SAVED PROMPT');
+ assert.equal(C.auxiliaryTurns(saved)[1].content,'TWO');assert.equal(C.canonMode(r),'live');assert.deepEqual(r.origin,record.origin);
+});
