@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {parseHTML,DOMParser} from '../test-runtime/linkedom.mjs';
 import {createSTHost} from '../src/st-host.js';
-async function openWorkspace(profile,settings={}){
+async function openWorkspace(profile,settings={},remote=null){
  const group=false;
  const {window,document}=parseHTML('<html><body><div id="extensionsMenu"></div></body></html>');
  window.innerWidth=390;window.innerHeight=800;window.matchMedia=()=>({matches:false});
@@ -21,6 +21,13 @@ async function openWorkspace(profile,settings={}){
   {key:['har'],matchWholeWords:true}, {key:['other']}
  ].map((e,i)=>({...e,uid:i,comment:'Item '+i,content:'WORLD_ROW_'+i}));
  const world={world_names:['Book'],selected_world_info:[],loadWorldInfo:async()=>({entries})};
+ if(remote){
+  c.getCurrentChatId=()=>c.chatId;
+  c.extensionSettings.stRemote={rooms:{[JSON.stringify(['a.png','current'])]:remote}};
+  world.world_names.push('AU_BOOK');
+  world.selected_world_info.push('AU_BOOK');
+  world.loadWorldInfo=async name=>name==='AU_BOOK'?{entries:[{uid:0,constant:true,content:'AU_ONLY',comment:'AU constant'}]}:{entries};
+ }
  let sent,finish;
  const receive=rows=>{sent=structuredClone(rows);return new Promise(resolve=>finish=resolve);};
  c.chatMetadata.summary='SUMMARY_SENTINEL';
@@ -114,4 +121,45 @@ for(const profile of [false,true])test('input cap and token controls follow the 
   click('[data-page=settings]');click('[data-settings-tab=requests]');
   assert($('.request-diagnostics').textContent.includes('ST 프리셋 · '+(4096).toLocaleString()+' 토큰'));
  }
+});
+
+for(const profile of [false,true])test('Remote mute beats a linked constant book and individual selection: '+(profile?'profile':'ST current'),async t=>{
+ const room={excluded:['AU_BOOK'],entries:{[JSON.stringify(['Book',0])]:{disable:true}}};
+ const snapshot=structuredClone(room);
+ globalThis.remoteReleaseCard=()=>{};
+ t.after(()=>{delete globalThis.remoteReleaseCard;});
+ const workspace=await openWorkspace(profile,{},room);
+ const {window,h,$,click,wait,finish,records,idle}=workspace;
+ t.after(()=>h.cleanup());
+ $('#request').value='harbor visit';$('#request').dispatchEvent(new window.Event('input',{bubbles:true}));
+ click('#open-references');click('[data-sheet=lore]');click('[data-lore-mode=selected]');
+ click('[data-reference-book="Book"]');await wait(()=>$('[data-lore-entry]'));
+ click('[data-lore-bulk=all]');
+ assert($('[data-lore-entry][value="0"]').hasAttribute('disabled'));
+ assert($('[data-reference-book="AU_BOOK"]').textContent.includes('Remote 꺼짐'));
+ const preview=async pattern=>{
+  click('#preview-lore');
+  await wait(()=>pattern.test($('#lore-preview').textContent));
+  return $('#lore-preview').textContent;
+ };
+ const muted=/AU_BOOK · Remote에서 책 꺼짐 · 0개 포함/;
+ const text=await preview(muted);
+ assert.match(text,/Remote에서 끈 1개 제외/);
+ assert.match(text,/일치한 키워드 “harbor”/);
+ assert.doesNotMatch(text,/AU constant|Item 0/);
+ room.excluded=[];
+ assert.match(await preview(/AU constant/),/AU_BOOK · 후보 1개 중 1개 포함/);
+ room.excluded=['AU_BOOK'];
+ if(profile)click('[data-lore-mode=always]');
+ await preview(muted);
+ click('.sheet-head [data-sheet=references]');click('#close-references-done');click('#generate');
+ await wait(()=>workspace.sent);
+ const prompt=JSON.stringify(workspace.sent);
+ assert.doesNotMatch(prompt,/AU_ONLY|AU_BOOK|WORLD_ROW_0|Remote에서/);
+ assert.match(prompt,/WORLD_ROW_1/);
+ assert.equal(prompt.includes('WORLD_ROW_2'),profile);
+ finish('OK');await wait(()=>records.size===1&&idle());
+ click('[data-sheet=more]');click('[data-sheet=delivery]');
+ assert.match($('.delivery').textContent,muted);
+ assert.deepEqual(room,snapshot);
 });

@@ -41,11 +41,23 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         ].filter(Boolean));
         return names.map(name=>({id:name,name,enabled:true,isGlobal:connected.has(name)}));
     }
+    // Remote 0.7.x applies room exclusions at WORLDINFO_ENTRIES_LOADED.
+    // Direct book reads skip that event. Ignore saved rooms when Remote is unloaded.
+    function remoteRoom() {
+        if(typeof globalThis.remoteReleaseCard!=='function')return;
+        const c=get(), id=c.getCurrentChatId?.()??c.chatId;
+        const owner=c.groupId!=null?'group:'+c.groupId:c.characters?.[c.characterId]?.avatar;
+        if(id&&owner)return c.extensionSettings?.stRemote?.rooms?.[JSON.stringify([owner,id])];
+    }
+    function remoteExcludedBooks() {
+        const names=remoteRoom()?.excluded;
+        return Array.isArray(names)?names:[];
+    }
     function currentChat() {
         const c=get();let summary=typeof c.chatMetadata?.summary==='string'?c.chatMetadata.summary:'';
         if(!summary) for(let i=(c.chat?.length||0)-1;i>=0;i--) { if(typeof c.chat[i]?.extra?.memory==='string' && !c.chat[i].is_system) {summary=c.chat[i].extra.memory;break;} }
         let lore=[];try{lore=books().filter(x=>x.isGlobal).map(x=>x.id);}catch{}
-        return {id:currentChatId(),name:String(c.getCurrentChatId?.()??c.chatId??'현재 채팅'),mode:'roleplay',connectionId:'st-current',characterIds:linked(),personaId:currentPersona(),metadata:{summary,activeLorebookIds:lore}};
+        return {id:currentChatId(),name:String(c.getCurrentChatId?.()??c.chatId??'현재 채팅'),mode:'roleplay',connectionId:'st-current',characterIds:linked(),personaId:currentPersona(),metadata:{summary,activeLorebookIds:lore,remoteExcluded:[...remoteExcludedBooks()]}};
     }
     function messages() {
         // ids are indexes in the full ST chat so series anchors can address them.
@@ -380,7 +392,13 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         }
         check(signal);
         if(!data?.entries)throw new Error('월드인포를 찾을 수 없어요: '+name);
-        return Object.entries(data.entries).map(([key,e])=>({...e,id:String(e.uid??key),name:e.comment||String(e.uid??key),constant:e.constant===true||e.constant==='true',enabled:!e.disable,content:String(e.content||'')}));
+        const overrides=remoteRoom()?.entries;
+        return Object.entries(data.entries).map(([key,e])=>{
+            const uid=e.uid??key;
+            const remoteOff=overrides?.[JSON.stringify([name,uid])]?.disable===true;
+            return {...e,id:String(uid),name:e.comment||String(uid),constant:e.constant===true||e.constant==='true',
+                enabled:!e.disable,content:String(e.content||''),remoteOff};
+        });
     }
     const connectionService = () => get().ConnectionManagerRequestService || services.ConnectionManagerRequestService;
     function profiles() {
@@ -656,7 +674,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         } finally {signal?.removeEventListener('abort',handler);}
     }
     return {
-        request,generate,streamingSupported,extensionPrompts,presetNames,currentPresetName,currentAnchor,resolveAnchor,createChatFromRecord,appendToCurrentChat,createCharacterFromProfile,createPersonaFromProfile,currentChatId,currentChat,linked,currentPersona,tokenCounter,connections,
+        request,generate,streamingSupported,extensionPrompts,presetNames,currentPresetName,currentAnchor,resolveAnchor,createChatFromRecord,appendToCurrentChat,createCharacterFromProfile,createPersonaFromProfile,currentChatId,currentChat,remoteExcludedBooks,linked,currentPersona,tokenCounter,connections,
         storage:{async get(){return {sideStory:get().extensionSettings?.st_sidestory||{}};},async patch(value){const c=get();if(!c.extensionSettings||typeof c.saveSettingsDebounced!=='function')throw new Error('실리태번 설정 저장 API를 찾지 못했어요.');c.extensionSettings.st_sidestory=structuredClone(value.sideStory);c.saveSettingsDebounced();}},
         setTimeout:globalThis.setTimeout.bind(globalThis),clearTimeout:globalThis.clearTimeout.bind(globalThis),
         onCleanup(fn){cleanups.push(fn);},cleanup(){for(const fn of cleanups.splice(0))fn();}

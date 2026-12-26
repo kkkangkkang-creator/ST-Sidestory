@@ -1,24 +1,28 @@
 async function collectLore(options,chat,signal){
- const overrides=H.parseObject(H.parseObject(chat.metadata).entryStateOverrides);
+ const metadata=H.parseObject(chat.metadata),overrides=H.parseObject(metadata.entryStateOverrides);
+ const excluded=new Set(metadata.remoteExcluded||[]);
  const always=options.loreKeywordScan===false;
  const scan=typeof options.loreScan==='string'?options.loreScan:'';
  const books=await Promise.all(options.loreIds.map(async lid=>{
-  const rows=await get('/lorebooks/'+encodeURIComponent(lid)+'/entries',signal);
   const selected=options.loreEntries[lid],name=lorebooks.find(l=>l.id===lid)?.name||lid;
+  if(excluded.has(lid))return {audit:{name,remoteOff:true,reasons:[]}};
+  const rows=await get('/lorebooks/'+encodeURIComponent(lid)+'/entries',signal);
   const candidates=rows.filter(e=>selected?selected.includes(e.id):(overrides[e.id]?.enabled??H.truth(e.enabled)));
   const entries=[],reasons=[];
+  let remoteSkipped=0;
   for(const e of candidates){
+   if(e.remoteOff){remoteSkipped++;continue;}
    const match=always?{kind:'always'}:C.loreMatch(e,scan);
    if(!match)continue;
    const title=e.comment||e.name||'';
    entries.push({name:title,content:e.content});
    reasons.push({name:title,...match});
   }
-  return {book:{name,entries},audit:{name,selected:candidates.length,reasons}};
+  return {book:{name,entries},audit:{name,selected:candidates.length,reasons,remoteSkipped}};
  }));
  // Audit data stays out of both the prompt and saved generation settings.
  options.loreAudit={always,books:books.map(b=>b.audit)};
- return books.map(b=>b.book);
+ return books.map(b=>b.book).filter(Boolean);
 }
 /* Generation orchestration shared by every work mode. */
 function checkTask(target,signal){

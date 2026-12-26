@@ -196,15 +196,16 @@ function loreBody(){
  ${choice('selected','선택한 항목 자동 활성화','파란불은 상시 포함하고 녹색불은 기본 키워드와 보조 조건이 맞을 때만 넣어요.',manual&&s.loreKeywordScan)}
  ${choice('always','선택한 항목 항상 포함','녹색불도 키워드와 관계없이 모두 넣어요.',manual&&!s.loreKeywordScan)}</div>`;
  if(!manual)return modes+'<p class="hint">연결된 로어북과 활성화 조건은 본편 설정을 사용해요. 생성 후 프롬프트 내역에서 확인할 수 있어요.</p>';
- const count=id=>{const rows=loreEntryCache[id];if(!rows)return '…';const set=chosenIds(id);return rows.filter(e=>set.has(e.id)).length+'/'+rows.length;};
+ const excluded=new Set(stHost.remoteExcludedBooks());
+ const count=id=>{if(excluded.has(id))return 'Remote 꺼짐';const rows=loreEntryCache[id];if(!rows)return '…';const set=chosenIds(id);return rows.filter(e=>!e.remoteOff&&set.has(e.id)).length+'/'+rows.length;};
  return `<div class="stack">${modes}
  ${s.loreKeywordScan?`<label class="row"><span class="grow">키워드를 찾을 범위<small>이번 요청과 최근 본편 메시지 또는 앞 편 수예요. 0이면 요청만 검색해요.</small></span><input class="num" type="number" data-setting="loreScanDepth" aria-label="최근 메시지 또는 편 수" min="0" max="50" value="${E(s.loreScanDepth)}"></label>`:''}
  <div><b class="label">1. 로어북 선택 · ${s.loreIds.length}권</b>
  <div class="lore-entry-actions"><button id="linked-picks">ST 연결 목록으로 초기화</button><button id="clear-picks">모든 책 해제</button></div>
- ${pickList('loreIds',lorebooks.map(b=>[b.id,b.name]))}</div>
+ ${pickList('loreIds',lorebooks.map(b=>[b.id,b.name+(excluded.has(b.id)?' · Remote 꺼짐':'')]))}</div>
  ${s.loreIds.length?`<div><b class="label">2. 책별 엔트리 선택</b><p class="hint">책 이름을 눌러 항목을 바꿔요. 다른 책의 선택은 유지돼요.</p>
  <div class="chips scroll-x">${s.loreIds.map(id=>`<button class="chip" data-reference-book="${E(id)}" aria-pressed="${referenceBook===id}">${E(id)} · ${count(id)}</button>`).join('')}</div>
- <div data-key="book-${E(referenceBook)}">${loreEntriesView(referenceBook)}</div></div>
+ <div data-key="book-${E(referenceBook)}">${excluded.has(referenceBook)?'<p class="hint">이 채팅에서 Remote로 끈 책이에요. 항상 포함을 골라도 보내지 않아요. Remote에서 다시 켜면 기존 선택이 적용돼요.</p>':loreEntriesView(referenceBook)}</div></div>
  <button class="btn quiet wide" id="preview-lore">포함할 엔트리 미리보기</button><div id="lore-preview" aria-live="polite"></div>`:'<p class="hint">선택한 책이 없어서 월드인포를 보내지 않아요.</p>'}</div>`;
 }
 /* ---------- full-screen layers: source edit and the paragraph translation editor */

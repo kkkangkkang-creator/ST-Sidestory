@@ -12,13 +12,13 @@ function chosenIds(id){
 function entryList(id){
  const chosen=chosenIds(id),words=loreQuery.trim().toLowerCase();
  const entries=(loreEntryCache[id]||[]).filter(e=>{
-  const kind=!e.enabled?'off':e.constant?'constant':'keyword';
-  return (loreFilter==='all'||loreFilter===kind||(loreFilter==='checked'&&chosen.has(e.id)))&&[e.name,e.key,e.keysecondary].join(' ').toLowerCase().includes(words);
+  const kind=e.remoteOff||!e.enabled?'off':e.constant?'constant':'keyword';
+  return (loreFilter==='all'||loreFilter===kind||(loreFilter==='checked'&&!e.remoteOff&&chosen.has(e.id)))&&[e.name,e.key,e.keysecondary].join(' ').toLowerCase().includes(words);
  });
  return entries.map(e=>{
   const primary=C.loreKeys(e.key??e.keys),secondary=C.loreKeys(e.keysecondary??e.secondary_keys);
   const keys=primary.length?primary.join(', ')+(e.selective&&secondary.length?' · 보조 '+secondary.join(', '):''):'';
-  return `<div class="lore-line"><label><input type="checkbox" data-lore-entry="${E(id)}" value="${E(e.id)}" ${chosen.has(e.id)?'checked':''}><span>${E(e.name)}<small>${!e.enabled?'ST 꺼짐 · ':''}${e.constant?'상시':keys?'키워드 · '+E(keys):'기본 키워드 없음 · 자동 활성화 제외'}</small></span></label><details data-key="entry-${E(id)}-${E(e.id)}"><summary>내용</summary><p>${E(e.content)}</p></details></div>`;
+  return `<div class="lore-line"><label><input type="checkbox" data-lore-entry="${E(id)}" value="${E(e.id)}" ${e.remoteOff?'disabled':chosen.has(e.id)?'checked':''}><span>${E(e.name)}<small>${e.remoteOff?'Remote에서 꺼짐 · ':!e.enabled?'ST 꺼짐 · ':''}${e.constant?'상시':keys?'키워드 · '+E(keys):'기본 키워드 없음 · 자동 활성화 제외'}</small></span></label><details data-key="entry-${E(id)}-${E(e.id)}"><summary>내용</summary><p>${E(e.content)}</p></details></div>`;
  }).join('')||'<p class="hint pad">조건에 맞는 엔트리가 없어요.</p>';
 }
 function loreEntriesView(id){
@@ -26,16 +26,17 @@ function loreEntriesView(id){
  if(!loreEntryCache[id])return '<p class="hint">불러오는 중…</p>';
  const bulk=(v,t)=>`<button data-lore-bulk="${v}" data-lore-book="${E(id)}">${t}</button>`;
  return `<div class="lore-entry-actions">${bulk('reset','ST 활성 상태')}${bulk('all','모두 선택')}${bulk('none','모두 해제')}</div>
- <p class="hint">이 책 전체에 적용해요. ‘모두 선택’은 ST에서 꺼 둔 항목도 포함해요.</p>
- <div class="lore-search"><input id="lore-search" type="search" aria-label="엔트리 검색" placeholder="제목이나 키워드 검색" value="${E(loreQuery)}"><select id="lore-filter" aria-label="활성 방식">${[['all','전체'],['constant','상시'],['keyword','키워드'],['off','ST 꺼짐'],['checked','선택됨']].map(([k,v])=>opt(k,v,loreFilter)).join('')}</select></div>
+ <p class="hint">이 책 전체에 적용해요. ‘모두 선택’은 ST에서 꺼 둔 항목도 포함해요.${loreEntryCache[id].some(e=>e.remoteOff)?' Remote에서 끈 항목은 제외해요.':''}</p>
+ <div class="lore-search"><input id="lore-search" type="search" aria-label="엔트리 검색" placeholder="제목이나 키워드 검색" value="${E(loreQuery)}"><select id="lore-filter" aria-label="활성 방식">${[['all','전체'],['constant','상시'],['keyword','키워드'],['off','꺼짐'],['checked','선택됨']].map(([k,v])=>opt(k,v,loreFilter)).join('')}</select></div>
  <div class="lore-list" id="lore-list">${entryList(id)}</div>`;
 }
 async function loadLoreEntries({force=false}={}){
  const epoch=++loreEpoch;
  if(force)for(const k of Object.keys(loreEntryCache))delete loreEntryCache[k];
  if(sheet!=='lore'||!manualLoreMode())return;
+ const excluded=new Set(stHost.remoteExcludedBooks());
  await Promise.all(s.loreIds.map(async id=>{
-  if(loreEntryCache[id])return;
+  if(excluded.has(id)||loreEntryCache[id])return;
   try{const rows=await get('/lorebooks/'+encodeURIComponent(id)+'/entries');if(epoch===loreEpoch){loreEntryCache[id]=rows;delete loreEntryErrors[id];}}
   catch(e){if(epoch===loreEpoch)loreEntryErrors[id]=e.message;}
  }));

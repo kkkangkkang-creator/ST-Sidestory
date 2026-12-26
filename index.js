@@ -1500,13 +1500,13 @@ function chosenIds(id){
 function entryList(id){
  const chosen=chosenIds(id),words=loreQuery.trim().toLowerCase();
  const entries=(loreEntryCache[id]||[]).filter(e=>{
-  const kind=!e.enabled?'off':e.constant?'constant':'keyword';
-  return (loreFilter==='all'||loreFilter===kind||(loreFilter==='checked'&&chosen.has(e.id)))&&[e.name,e.key,e.keysecondary].join(' ').toLowerCase().includes(words);
+  const kind=e.remoteOff||!e.enabled?'off':e.constant?'constant':'keyword';
+  return (loreFilter==='all'||loreFilter===kind||(loreFilter==='checked'&&!e.remoteOff&&chosen.has(e.id)))&&[e.name,e.key,e.keysecondary].join(' ').toLowerCase().includes(words);
  });
  return entries.map(e=>{
   const primary=C.loreKeys(e.key??e.keys),secondary=C.loreKeys(e.keysecondary??e.secondary_keys);
   const keys=primary.length?primary.join(', ')+(e.selective&&secondary.length?' · 보조 '+secondary.join(', '):''):'';
-  return `<div class="lore-line"><label><input type="checkbox" data-lore-entry="${E(id)}" value="${E(e.id)}" ${chosen.has(e.id)?'checked':''}><span>${E(e.name)}<small>${!e.enabled?'ST 꺼짐 · ':''}${e.constant?'상시':keys?'키워드 · '+E(keys):'기본 키워드 없음 · 자동 활성화 제외'}</small></span></label><details data-key="entry-${E(id)}-${E(e.id)}"><summary>내용</summary><p>${E(e.content)}</p></details></div>`;
+  return `<div class="lore-line"><label><input type="checkbox" data-lore-entry="${E(id)}" value="${E(e.id)}" ${e.remoteOff?'disabled':chosen.has(e.id)?'checked':''}><span>${E(e.name)}<small>${e.remoteOff?'Remote에서 꺼짐 · ':!e.enabled?'ST 꺼짐 · ':''}${e.constant?'상시':keys?'키워드 · '+E(keys):'기본 키워드 없음 · 자동 활성화 제외'}</small></span></label><details data-key="entry-${E(id)}-${E(e.id)}"><summary>내용</summary><p>${E(e.content)}</p></details></div>`;
  }).join('')||'<p class="hint pad">조건에 맞는 엔트리가 없어요.</p>';
 }
 function loreEntriesView(id){
@@ -1514,16 +1514,17 @@ function loreEntriesView(id){
  if(!loreEntryCache[id])return '<p class="hint">불러오는 중…</p>';
  const bulk=(v,t)=>`<button data-lore-bulk="${v}" data-lore-book="${E(id)}">${t}</button>`;
  return `<div class="lore-entry-actions">${bulk('reset','ST 활성 상태')}${bulk('all','모두 선택')}${bulk('none','모두 해제')}</div>
- <p class="hint">이 책 전체에 적용해요. ‘모두 선택’은 ST에서 꺼 둔 항목도 포함해요.</p>
- <div class="lore-search"><input id="lore-search" type="search" aria-label="엔트리 검색" placeholder="제목이나 키워드 검색" value="${E(loreQuery)}"><select id="lore-filter" aria-label="활성 방식">${[['all','전체'],['constant','상시'],['keyword','키워드'],['off','ST 꺼짐'],['checked','선택됨']].map(([k,v])=>opt(k,v,loreFilter)).join('')}</select></div>
+ <p class="hint">이 책 전체에 적용해요. ‘모두 선택’은 ST에서 꺼 둔 항목도 포함해요.${loreEntryCache[id].some(e=>e.remoteOff)?' Remote에서 끈 항목은 제외해요.':''}</p>
+ <div class="lore-search"><input id="lore-search" type="search" aria-label="엔트리 검색" placeholder="제목이나 키워드 검색" value="${E(loreQuery)}"><select id="lore-filter" aria-label="활성 방식">${[['all','전체'],['constant','상시'],['keyword','키워드'],['off','꺼짐'],['checked','선택됨']].map(([k,v])=>opt(k,v,loreFilter)).join('')}</select></div>
  <div class="lore-list" id="lore-list">${entryList(id)}</div>`;
 }
 async function loadLoreEntries({force=false}={}){
  const epoch=++loreEpoch;
  if(force)for(const k of Object.keys(loreEntryCache))delete loreEntryCache[k];
  if(sheet!=='lore'||!manualLoreMode())return;
+ const excluded=new Set(stHost.remoteExcludedBooks());
  await Promise.all(s.loreIds.map(async id=>{
-  if(loreEntryCache[id])return;
+  if(excluded.has(id)||loreEntryCache[id])return;
   try{const rows=await get('/lorebooks/'+encodeURIComponent(id)+'/entries');if(epoch===loreEpoch){loreEntryCache[id]=rows;delete loreEntryErrors[id];}}
   catch(e){if(epoch===loreEpoch)loreEntryErrors[id]=e.message;}
  }));
@@ -1695,11 +1696,13 @@ function requestDiagnostics(r){
 function reportText(m){return Array.isArray(m?.content)?m.content.map(p=>p.text||'').join(''):String(m?.content||'');}
 function loreAuditDetails(audit){
  return audit.books.map(b=>{
+  if(b.remoteOff)return `<div class="lore-audit"><b>${E(b.name)} · Remote에서 책 꺼짐 · 0개 포함</b></div>`;
+  const skipped=b.remoteSkipped?' · Remote에서 끈 '+b.remoteSkipped+'개 제외':'';
   const items=b.reasons.map(r=>{
    const reason=r.kind==='always'?'항상 포함':r.kind==='constant'?'파란불 · 상시':'녹색불 · 일치한 키워드 “'+r.key+'”';
    return `<li>${E(r.name||'제목 없음')}<small>${E(reason)}</small></li>`;
   }).join('');
-  return `<div class="lore-audit"><b>${E(b.name)} · 후보 ${b.selected}개 중 ${b.reasons.length}개 포함</b>${items?`<ul>${items}</ul>`:''}</div>`;
+  return `<div class="lore-audit"><b>${E(b.name)} · 후보 ${b.selected}개 중 ${b.reasons.length}개 포함${skipped}</b>${items?`<ul>${items}</ul>`:''}</div>`;
  }).join('');
 }
 function loreReport(r){
@@ -2576,15 +2579,16 @@ function loreBody(){
  ${choice('selected','선택한 항목 자동 활성화','파란불은 상시 포함하고 녹색불은 기본 키워드와 보조 조건이 맞을 때만 넣어요.',manual&&s.loreKeywordScan)}
  ${choice('always','선택한 항목 항상 포함','녹색불도 키워드와 관계없이 모두 넣어요.',manual&&!s.loreKeywordScan)}</div>`;
  if(!manual)return modes+'<p class="hint">연결된 로어북과 활성화 조건은 본편 설정을 사용해요. 생성 후 프롬프트 내역에서 확인할 수 있어요.</p>';
- const count=id=>{const rows=loreEntryCache[id];if(!rows)return '…';const set=chosenIds(id);return rows.filter(e=>set.has(e.id)).length+'/'+rows.length;};
+ const excluded=new Set(stHost.remoteExcludedBooks());
+ const count=id=>{if(excluded.has(id))return 'Remote 꺼짐';const rows=loreEntryCache[id];if(!rows)return '…';const set=chosenIds(id);return rows.filter(e=>!e.remoteOff&&set.has(e.id)).length+'/'+rows.length;};
  return `<div class="stack">${modes}
  ${s.loreKeywordScan?`<label class="row"><span class="grow">키워드를 찾을 범위<small>이번 요청과 최근 본편 메시지 또는 앞 편 수예요. 0이면 요청만 검색해요.</small></span><input class="num" type="number" data-setting="loreScanDepth" aria-label="최근 메시지 또는 편 수" min="0" max="50" value="${E(s.loreScanDepth)}"></label>`:''}
  <div><b class="label">1. 로어북 선택 · ${s.loreIds.length}권</b>
  <div class="lore-entry-actions"><button id="linked-picks">ST 연결 목록으로 초기화</button><button id="clear-picks">모든 책 해제</button></div>
- ${pickList('loreIds',lorebooks.map(b=>[b.id,b.name]))}</div>
+ ${pickList('loreIds',lorebooks.map(b=>[b.id,b.name+(excluded.has(b.id)?' · Remote 꺼짐':'')]))}</div>
  ${s.loreIds.length?`<div><b class="label">2. 책별 엔트리 선택</b><p class="hint">책 이름을 눌러 항목을 바꿔요. 다른 책의 선택은 유지돼요.</p>
  <div class="chips scroll-x">${s.loreIds.map(id=>`<button class="chip" data-reference-book="${E(id)}" aria-pressed="${referenceBook===id}">${E(id)} · ${count(id)}</button>`).join('')}</div>
- <div data-key="book-${E(referenceBook)}">${loreEntriesView(referenceBook)}</div></div>
+ <div data-key="book-${E(referenceBook)}">${excluded.has(referenceBook)?'<p class="hint">이 채팅에서 Remote로 끈 책이에요. 항상 포함을 골라도 보내지 않아요. Remote에서 다시 켜면 기존 선택이 적용돼요.</p>':loreEntriesView(referenceBook)}</div></div>
  <button class="btn quiet wide" id="preview-lore">포함할 엔트리 미리보기</button><div id="lore-preview" aria-live="polite"></div>`:'<p class="hint">선택한 책이 없어서 월드인포를 보내지 않아요.</p>'}</div>`;
 }
 /* ---------- full-screen layers: source edit and the paragraph translation editor */
@@ -2636,26 +2640,30 @@ function auxDraft(mode=promptTab){const p=activeInstructionPreset(mode);return C
 function auxEditor(builtin){const a=auxDraft();return `<section class="group"><label class="row"><span class="grow">보조 대화<small>생성 요청 끝에 ASSISTANT → USER 두 턴을 추가해요.</small></span><input type="checkbox" data-aux="enabled" ${a.enabled?'checked':''} ${builtin?'disabled':''}></label><p class="hint">ASSISTANT는 직접 작성하는 예시 응답이에요. 번역·인물 추출에는 적용하지 않아요. OFF여도 내용은 유지돼요.</p><label class="field"><span>ASSISTANT</span><textarea rows="5" data-aux="assistant" ${builtin?'readonly':''}>${E(a.assistant)}</textarea></label><label class="field"><span>USER</span><textarea rows="5" data-aux="user" ${builtin?'readonly':''}>${E(a.user)}</textarea></label></section>`;}
 
 async function collectLore(options,chat,signal){
- const overrides=H.parseObject(H.parseObject(chat.metadata).entryStateOverrides);
+ const metadata=H.parseObject(chat.metadata),overrides=H.parseObject(metadata.entryStateOverrides);
+ const excluded=new Set(metadata.remoteExcluded||[]);
  const always=options.loreKeywordScan===false;
  const scan=typeof options.loreScan==='string'?options.loreScan:'';
  const books=await Promise.all(options.loreIds.map(async lid=>{
-  const rows=await get('/lorebooks/'+encodeURIComponent(lid)+'/entries',signal);
   const selected=options.loreEntries[lid],name=lorebooks.find(l=>l.id===lid)?.name||lid;
+  if(excluded.has(lid))return {audit:{name,remoteOff:true,reasons:[]}};
+  const rows=await get('/lorebooks/'+encodeURIComponent(lid)+'/entries',signal);
   const candidates=rows.filter(e=>selected?selected.includes(e.id):(overrides[e.id]?.enabled??H.truth(e.enabled)));
   const entries=[],reasons=[];
+  let remoteSkipped=0;
   for(const e of candidates){
+   if(e.remoteOff){remoteSkipped++;continue;}
    const match=always?{kind:'always'}:C.loreMatch(e,scan);
    if(!match)continue;
    const title=e.comment||e.name||'';
    entries.push({name:title,content:e.content});
    reasons.push({name:title,...match});
   }
-  return {book:{name,entries},audit:{name,selected:candidates.length,reasons}};
+  return {book:{name,entries},audit:{name,selected:candidates.length,reasons,remoteSkipped}};
  }));
  // Audit data stays out of both the prompt and saved generation settings.
  options.loreAudit={always,books:books.map(b=>b.audit)};
- return books.map(b=>b.book);
+ return books.map(b=>b.book).filter(Boolean);
 }
 /* Generation orchestration shared by every work mode. */
 function checkTask(target,signal){

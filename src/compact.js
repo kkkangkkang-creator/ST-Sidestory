@@ -104,11 +104,13 @@ function requestDiagnostics(r){
 function reportText(m){return Array.isArray(m?.content)?m.content.map(p=>p.text||'').join(''):String(m?.content||'');}
 function loreAuditDetails(audit){
  return audit.books.map(b=>{
+  if(b.remoteOff)return `<div class="lore-audit"><b>${E(b.name)} · Remote에서 책 꺼짐 · 0개 포함</b></div>`;
+  const skipped=b.remoteSkipped?' · Remote에서 끈 '+b.remoteSkipped+'개 제외':'';
   const items=b.reasons.map(r=>{
    const reason=r.kind==='always'?'항상 포함':r.kind==='constant'?'파란불 · 상시':'녹색불 · 일치한 키워드 “'+r.key+'”';
    return `<li>${E(r.name||'제목 없음')}<small>${E(reason)}</small></li>`;
   }).join('');
-  return `<div class="lore-audit"><b>${E(b.name)} · 후보 ${b.selected}개 중 ${b.reasons.length}개 포함</b>${items?`<ul>${items}</ul>`:''}</div>`;
+  return `<div class="lore-audit"><b>${E(b.name)} · 후보 ${b.selected}개 중 ${b.reasons.length}개 포함${skipped}</b>${items?`<ul>${items}</ul>`:''}</div>`;
  }).join('');
 }
 function loreReport(r){
