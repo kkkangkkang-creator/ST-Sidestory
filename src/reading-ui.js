@@ -114,3 +114,56 @@ function memoryCheckBody(){
  const memory=live.filter(p=>p.memory),other=live.filter(p=>!p.memory),h=req?.historyReport;
  const last=req?`<div class="group pad"><p class="hint"><b>마지막 생성</b> · ${E(new Date(req.time).toLocaleString())}</p>${h?`<p class="hint">${E(historyReportText(h))}</p>`:''}${req.extensionReport?.length?'':'<p class="hint">이 요청에서는 확장 프롬프트를 확인하지 못했어요. 0.19.0 이전 요청이거나 텍스트 완성 연결이에요.</p>'}</div>`:'<p class="hint">이 채팅에서 아직 Side Story로 생성하지 않았어요. 생성한 뒤 다시 열면 실제로 들어갔는지 보여 줘요.</p>';
  return `<div class="stack"><p class="hint">요약 확장은 실리태번에 요약 내용을 등록해 두고, 실리태번이 프롬프트를 만들 때 끼워 넣어요. 아래는 지금 등록된 내용과, 마지막 생성 때 실제로 들어갔는지예요.</p>${last}<span class="label">요약 확장</span><div class="group">${memory.length?memory.map(row).join(''):'<p class="hint pad">지금 등록된 요약 확장 내용이 없어요. 요약 확장이 켜져 있다면 본편에서 한 번 대화를 주고받은 뒤 다시 확인해 보세요.</p>'}</div>${other.length?`<details><summary class="label">그 밖의 확장 프롬프트 ${other.length}개</summary><div class="group">${other.map(row).join('')}</div></details>`:''}<p class="hint"><b>직접 넣기</b>를 켜면, 실리태번이 그 내용을 넣지 않았을 때만 Side Story 요청 바로 앞에 붙여요. 이미 들어갔으면 두 번 넣지 않아요.</p></div>`;}
+// Reading progress is local to this browser. Keep small marks separate from
+// IndexedDB article writes so scrolling cannot overwrite edits or translations.
+const readMarks=new Map();
+const markKey=id=>'st-sidestory:read:'+id;
+let trackedReader=null;
+function readMark(id){
+ if(!readMarks.has(id)){
+  let data;
+  try{data=JSON.parse(localStorage.getItem(markKey(id)));}catch{}
+  readMarks.set(id,Number.isFinite(data?.time)?data:null);
+ }
+ return readMarks.get(id);
+}
+function saveMark(id,mark){
+ readMarks.set(id,mark);
+ try{if(mark)localStorage.setItem(markKey(id),JSON.stringify(mark));else localStorage.removeItem(markKey(id));}catch{}
+}
+function untrackReader(){
+ const t=trackedReader;if(!t)return;
+ t.el.removeEventListener('scroll',t.scroll);
+ clearTimeout(t.timer);
+ if(t.dirty)saveMark(t.id,t.mark);
+ trackedReader=null;
+}
+function restoreScroll(){
+ const t=trackedReader;
+ if(!t||t.restored)return;
+ const part=t.el.querySelector('.part.current');
+ const start=part?.getBoundingClientRect?t.el.scrollTop+part.getBoundingClientRect().top-t.el.getBoundingClientRect().top-8:0;
+ const desired=Math.max(0,Number(t.mark[t.key]??start)||0);
+ t.el.scrollTop=desired;
+ if(!desired||Math.abs(t.el.scrollTop-desired)<2)t.restored=true;
+ else t.clamped=t.el.scrollTop;
+}
+function trackReader(){
+ const el=opened&&current&&$('result')&&$('reader'),key=translationShown?'translation':'original';
+ if(el&&trackedReader?.el===el&&trackedReader.id===current.id&&trackedReader.key===key)return;
+ untrackReader();
+ if(!el)return;
+ const id=current.id,mark={...readMark(id),time:Date.now(),view:key};
+ saveMark(id,mark);
+ const t=trackedReader={id,el,key,mark,restored:false,dirty:false};
+ t.scroll=()=>{
+  if(t!==trackedReader||!t.restored&&el.scrollTop===t.clamped)return;
+  t.restored=true;t.mark[key]=el.scrollTop;t.dirty=true;
+  clearTimeout(t.timer);t.timer=setTimeout(()=>{saveMark(id,mark);t.dirty=false;},180);
+ };
+ restoreScroll();el.addEventListener('scroll',t.scroll,{passive:true});
+}
+function markUnread(){
+ if(!current)return;
+ untrackReader();saveMark(current.id,null);sheet=sheetBack='';page='archive';render();
+}

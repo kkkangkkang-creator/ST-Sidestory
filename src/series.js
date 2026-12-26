@@ -39,7 +39,7 @@ let seriesSelection=null,continuationMode=null,continuationKnobs=null,pngInclude
 function seriesMembers(record){return record?.seriesId?records.filter(r=>r.seriesId===record.seriesId):[];}
 function seriesList(rows,{actions=false,picking=false}={}){const byId=new Map(records.map(r=>[r.id,r])),kids=new Map();for(const r of rows)if(r.parentId)kids.set(r.parentId,(kids.get(r.parentId)||0)+1);
  const relation=r=>!r.parentId?'시작':!byId.has(r.parentId)?'원본 삭제됨':kids.get(r.parentId)>1?'갈래':r.action==='continue'?'이어짐':'파생됨';
- return `<div class="series-list">${SideSeries.ordered(rows).map(({record:r,depth})=>{const on=current?.id===r.id,meta=[C.MODE_LABELS[r.mode],relation(r),r.status==='partial'?'미완료':''].filter(Boolean).join(' · ');return `<div class="series-row${on?' on':''}"><span class="series-no" aria-hidden="true">${depth+1}</span><button ${picking?`data-series-toggle="${E(r.id)}" aria-pressed="${seriesSelection.has(r.id)}"`:`data-open="${E(r.id)}" aria-current="${on?'true':'false'}"`} aria-label="${depth+1}편 ${E(r.title)}"><b>${E(r.title)}</b><small>${E(meta)}</small></button>${picking?`<span class="series-check${seriesSelection.has(r.id)?' on':''}" aria-hidden="true">${seriesSelection.has(r.id)?icon('check'):''}</span>`:''}${actions?`<div class="card-icons"><button data-rename-record="${E(r.id)}" aria-label="제목 바꾸기">${smallIcon('edit')}</button><button data-fav="${E(r.id)}" aria-label="즐겨찾기" aria-pressed="${!!r.favorite}">${smallIcon('star',!!r.favorite)}</button><button data-organize="${E(r.id)}" aria-label="폴더 · 태그">${smallIcon('tag')}</button><button data-delete="${E(r.id)}" aria-label="삭제" ${busy?'disabled':''}>${smallIcon('trash')}</button></div>`:''}</div>`;}).join('')}</div>`;}
+ return `<div class="series-list">${SideSeries.ordered(rows).map(({record:r,depth})=>{const on=current?.id===r.id,meta=[C.MODE_LABELS[r.mode],relation(r),readMark(r.id)?'':'읽지 않음',r.status==='partial'?'미완료':''].filter(Boolean).join(' · ');return `<div class="series-row${on?' on':''}"><span class="series-no" aria-hidden="true">${depth+1}</span><button ${picking?`data-series-toggle="${E(r.id)}" aria-pressed="${seriesSelection.has(r.id)}"`:`data-open="${E(r.id)}" aria-current="${on?'true':'false'}"`} aria-label="${depth+1}편 ${E(r.title)}"><b>${E(r.title)}</b><small>${E(meta)}</small></button>${picking?`<span class="series-check${seriesSelection.has(r.id)?' on':''}" aria-hidden="true">${seriesSelection.has(r.id)?icon('check'):''}</span>`:''}${actions?`<div class="card-icons"><button data-rename-record="${E(r.id)}" aria-label="제목 바꾸기">${smallIcon('edit')}</button><button data-fav="${E(r.id)}" aria-label="즐겨찾기" aria-pressed="${!!r.favorite}">${smallIcon('star',!!r.favorite)}</button><button data-organize="${E(r.id)}" aria-label="폴더 · 태그">${smallIcon('tag')}</button><button data-delete="${E(r.id)}" aria-label="삭제" ${busy?'disabled':''}>${smallIcon('trash')}</button></div>`:''}</div>`;}).join('')}</div>`;}
 async function saveGenerated(record,previous){
  const source=previous&&records.find(r=>r.id===previous.id);
  if(record.action==='continue'&&source&&!source.seriesId){const rootRecord={...source,seriesId:record.seriesId,seriesTitle:record.seriesTitle};await dbOp('batch',[rootRecord,record]);records=[...records.filter(r=>r.id!==source.id&&r.id!==record.id),rootRecord,record];}
@@ -51,7 +51,7 @@ async function deleteRecords(ids){
  const removed=new Set(ids),series=current&&removed.has(current.id)?current.seriesId:null,stay=series?records.filter(r=>r.seriesId===series&&!removed.has(r.id)).map(r=>r.id):[],updates=SideSeries.relink(records,ids);
  await dbOp('deleteMany',ids);if(updates.length)await dbOp('batch',updates);
  const changed=new Map(updates.map(r=>[r.id,r]));records=records.filter(r=>!removed.has(r.id)).map(r=>changed.get(r.id)||r);
- for(const id of ids)temporaryByRecord.delete(id);for(const [mode,r] of workResults)if(removed.has(r.id))workResults.delete(mode);if(removed.has(archiveEditId))archiveEditId=null;for(const id of ids)archiveSelection.delete(id);
+ for(const id of ids){temporaryByRecord.delete(id);saveMark(id,null);}for(const [mode,r] of workResults)if(removed.has(r.id))workResults.delete(mode);if(removed.has(archiveEditId))archiveEditId=null;for(const id of ids)archiveSelection.delete(id);
  if(current&&removed.has(current.id)){const left=records.filter(r=>stay.includes(r.id)).sort((a,b)=>b.createdAt-a.createdAt)[0];current=left?latestVersion(left):null;if(!current&&page==='create')page='stories';}
  else if(current)current=changed.get(current.id)||current;
  return ids.length;
@@ -144,4 +144,23 @@ async function saveNotes(){
  const rows=r.seriesId?seriesMembers(r):[r];
  await saveMany(rows.map(row=>({...row,seriesNote,...(row.id===r.id?{branchNote}:{})})));
  if(current?.id===r.id){sheet=sheetBack='';render();say('작가 노트를 저장했어요.');}
+}
+// Include every version once. Link it to the exact record it came from.
+function seriesDocument(rows,format){
+ const order=SideSeries.ordered(rows).map(x=>x.record),numbers=new Map(order.map((r,i)=>[r.id,i+1]));
+ const md=format==='md',title=order[0]?.seriesTitle||'Side Story';
+ const sections=[(md?'# ':'')+title];
+ for(const r of order){
+  const parent=numbers.get(r.parentId);
+  const relation=parent?'#'+parent+'에서 '+({continue:'이어쓰기',regenerate:'새로 쓰기',revise:'고쳐 쓰기',edit:'직접 편집'}[r.action]||'파생'):'시작';
+  const text=C.plainText(r);
+  sections.push((md?'## ':'')+'#'+numbers.get(r.id)+' · '+r.title+'\n\n'+relation+' · '+kindLabel(r.mode)+'\n\n'+text);
+ }
+ return sections.join(md?'\n\n---\n\n':'\n\n──────────\n\n')+'\n';
+}
+function exportSeries(format){
+ if(!current?.seriesId||!['txt','md'].includes(format))return;
+ const filename=(current.seriesTitle||'Side Story').replace(/[\\/:*?"<>|]/g,'_').slice(0,70);
+ const doc=seriesDocument(seriesMembers(current),format);
+ download(filename+'.'+format,(format==='txt'?'\uFEFF':'')+doc,format==='txt'?'text/plain;charset=utf-8':'text/markdown;charset=utf-8');
 }

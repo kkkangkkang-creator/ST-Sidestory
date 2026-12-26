@@ -101,6 +101,22 @@ test('full UI with ST adapter: initialize, select references, generate, archive,
  selectCanon('live');const live=await sendAndWait('#continue');assert(live.includes('TIME TWO'));assert(live.includes('FUTURE'));
  selectCanon('only');const only=await sendAndWait('#continue');assert(!only.includes('TIME TWO'));assert(!only.includes('FUTURE'));assert(only.includes('[Article 3]'));
  selectCanon('start');const back=await sendAndWait('#continue');assert(back.includes('TIME ONE'));assert(!back.includes('TIME TWO'));
+ // The active note is used once and never becomes a permanent part of the saved instruction.
+ click('[data-sheet=more]');click('[data-sheet=notes]');type('#note-series','SHARED_NOTE');type('#note-branch','BRANCH_NOTE');
+ $('#note-series-enabled').checked=true;$('#note-branch-enabled').checked=true;click('[data-note-save]');await wait(()=>!$('.sheet'));
+ const noted=await sendAndWait('#continue');assert.equal(noted.split('SHARED_NOTE').length,2);assert(noted.includes('BRANCH_NOTE'));
+ assert(![...records.values()].at(-1).settings.notes.includes('SHARED_NOTE'));
+ click('[data-sheet=more]');click('[data-sheet=notes]');$('#note-branch-enabled').checked=false;click('[data-note-save]');await wait(()=>!$('.sheet'));
+ click('[data-sheet=rewrite]');click('[data-rewrite-mode=fresh]');const replayed=await sendAndWait('#rewrite');assert(replayed.includes('SHARED_NOTE'));assert(!replayed.includes('BRANCH_NOTE'));
+ $('#reader').scrollTop=245;$('#reader').dispatchEvent(new window.Event('scroll'));click('[data-page=archive]');
+ const resumed=$('[data-resume]').dataset.resume;assert.equal(resumed,[...records.values()].at(-1).id);
+ click('[data-resume]');assert.equal($('#reader').scrollTop,245);
+ click('[data-sheet=more]');click('[data-unread]');assert.notEqual($('[data-resume]')?.dataset.resume,resumed);
+ click('[data-sheet=library-filter]');
+ const filter=(key,val)=>{const t=$('[data-library-filter='+key+']');for(const o of t.querySelectorAll('option')){if(o.getAttribute('value')===val)o.setAttribute('selected','');else o.removeAttribute('selected');}t.dispatchEvent(new window.Event('change',{bubbles:true}));};
+ filter('read','no');filter('type','series');assert($('.entries [data-open="'+resumed+'"]'));assert(!$('[data-resume]'));
+ filter('translated','yes');assert(!$('.entries [data-open="'+resumed+'"]'));
+ click('[data-reset-library]');click('.sheet-head [data-sheet-close]');assert($('[data-resume]'));
  await openCompose();assert.equal($('#request').value,'UNSENT');click('.qr-scroll [data-qr=load]');assert.equal($('#request').value,'{{char}} and {{user}}');
  click('[data-sheet=quick]');click('[data-qr=edit]');click('[data-qr=delete]');click('#side-dialog-confirm');await wait(()=>!$('.qr-item')&&!$('.qr-scroll'));
  h.cleanup();await new Promise(r=>setTimeout(r,5));assert(saved);assert.equal(document.querySelector('#st-sidestory-root'),null);assert.equal(document.querySelector('#side-story-wand'),null);

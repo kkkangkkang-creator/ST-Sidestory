@@ -982,3 +982,12 @@ select{height:36px}
 .qr-editor summary{padding:10px 0;cursor:pointer}
 
 .note-source{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+
+.filter-search,.resume-row,.series-download{display:flex;align-items:center;gap:8px;min-width:0}
+.filter-search .search,.series-download span{flex:1;min-width:0}
+.filter-search .chip{flex:none;min-height:36px}
+.resume-row{color:var(--accent);background:var(--accent-soft);width:100%;min-height:44px;padding:9px 12px;border-radius:12px;margin-bottom:10px;font-size:13px;text-align:left}
+.resume-row span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.unseen{display:inline-block;width:6px;height:6px;vertical-align:middle;margin-right:3px;border-radius:50%;background:var(--accent)}
+.series-download{flex-wrap:wrap;font-size:13px}
+.series-download span{flex-basis:90px}
