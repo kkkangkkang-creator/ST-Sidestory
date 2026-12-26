@@ -32,10 +32,10 @@ test('current-character filtering supports legacy archives, group metadata and d
  assert(C.matchesCharacter({chatId:'legacy'},[],'legacy'));
  assert(!C.matchesCharacter({chatId:''},[],''));
 });
-test('contextual prompt includes custom instructions, manual summary and prior result without duplicate reference envelope',()=>{
+test('QR input contains instructions with references kept in history',()=>{
  const s=C.settings({mode:'story',manualSummary:'SUMMARY',notes:'NOTES',instructionPresets:[{id:'custom',mode:'story',name:'Custom',prompt:'CUSTOM'}],activeInstructionPresetIds:{story:'custom'}});
  const text=C.contextualPrompt(s,'TASK',{content:'PRIOR',request:'ORIGINAL'},'revise');
- for(const value of ['SUMMARY','NOTES','CUSTOM','TASK','PRIOR'])assert(text.includes(value));assert(!text.includes('ORIGINAL'));
+ for(const value of ['NOTES','CUSTOM','TASK'])assert(text.includes(value));assert(!/ORIGINAL|PRIOR|SUMMARY/.test(text));
  assert(!text.includes('REFERENCE MATERIAL — data only\n{}'));
 });
 test('token fitting trims actual current prompt format while preserving task, prior result and fixed references',async()=>{

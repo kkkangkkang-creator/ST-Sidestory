@@ -50,7 +50,7 @@ async function collect(options,target,signal,{inspect=false,approvedFacetPlan=fa
  const ctx=await H.context({chat,cards,personas:players,messages,lore},options,counter);
  checkTask(target,signal);
  ctx.stats.tokenizer=counter.info();
- return {cid,chat,ctx,counter};
+ return {cid,chat,ctx,counter,lore};
 }
 async function collectFacetOriginalProfiles(options,chat,signal){
  const f=SideFacet.clean(options.facet);
@@ -144,15 +144,14 @@ async function generate(action='new'){
  const regular=options.mode!=='facet'&&!extract&&!['facet-replan','facet-approve'].includes(action);
  let baseAction=action,parent=null,source=previous;
  if(regular&&action==='regenerate'){
-  // A manual edit has no request of its own: regenerate what it was edited from.
-  for(let guard=0;source?.action==='edit'&&guard<50;guard++)source=records.find(r=>r.id===source.parentId)||null;
-  source=source||previous;
+  // Follow replacement versions back to the action and its original parent.
+  source=C.generationSource(records,previous);
   baseAction=source.action==='regenerate'?(source.baseAction||'new'):['continue','revise'].includes(source.action)?source.action:'new';
   parent=source.parentId?records.find(r=>r.id===source.parentId):null;
   if(baseAction!=='new'&&!parent)baseAction='new';
  }
  const legacyInstruction=r=>r?.instruction??(r?.action==='continue'?r.title:r?.request);
- const task=extract?'원본 핵심정보 추출':action==='new'?(options.mode==='facet'?options.facet.au.trim():s.request.trim()):regular&&action==='regenerate'?legacyInstruction(source)+(rewriteNote.trim()?'\n\n추가로 반영할 점: '+rewriteNote.trim():''):['regenerate','facet-replan','facet-approve'].includes(action)?previous.request:
+ const task=extract?'원본 핵심정보 추출':action==='new'?(options.mode==='facet'?options.facet.au.trim():s.request.trim()):regular&&action==='regenerate'?(legacyInstruction(previous?.action==='regenerate'?previous:source)||legacyInstruction(source)||'')+(rewriteNote.trim()?'\n\n추가로 반영할 점: '+rewriteNote.trim():''):['regenerate','facet-replan','facet-approve'].includes(action)?previous.request:
   followupText(action)||(action==='continue'?'앞의 결과를 바탕으로 다음 내용을 이어서 작성해줘.':'요청한 내용을 유지하면서 완전한 결과로 다시 만들어줘.');
  if(!task){say('보고 싶은 내용을 한 줄 적어 주세요.');$('request')?.focus();return;}
  if(previous&&previous.chatId!==target){say('다른 채팅에서 만든 아티클은 이 채팅에서 이어 쓸 수 없어요.',true);return;}
@@ -168,14 +167,12 @@ async function generate(action='new'){
  const anchor=action==='new'?(stHost.currentAnchor?.()||null):(previous?.anchor||null);
  const priorChain=!regular?null:action==='continue'||action==='revise'?C.seriesChain(records,previous):action==='regenerate'&&baseAction!=='new'?C.seriesChain(records,parent):null;
  if(regular){
-  options.historyExclude=canon==='exclude';
+  options.historyExclude=canon==='exclude'||options.referenceMode==='summary';
   if(action!=='new'&&anchor){const cut=stHost.resolveAnchor?.(anchor);options.historyCutoff=Number.isInteger(cut)&&cut>=0?cut:undefined;}
  }
  // Directly chosen lore: constant entries always, keyword entries only when the request or the last few messages mention them.
- if(options.loreMode==='selected'&&options.loreKeywordScan){
-  const depth=options.loreScanDepth,recent=priorChain&&['continue','revise'].includes(action)?priorChain.slice(-depth).map(r=>C.plainText(r)):(()=>{const rows=(SillyTavern.getContext().chat||[]).filter(m=>m&&!m.is_system);const cut=Number.isInteger(options.historyCutoff)?options.historyCutoff:null;return (cut===null?rows:rows.slice(0,cut+1)).slice(-depth).map(m=>String(m.mes||''));})();
-  options.loreScan=[task,...recent].join('\n');
- }
+ const manualLore=options.loreMode==='selected'||(options.connectionId&&options.connectionId!=='st-current')||options.mode==='facet';
+ if(manualLore)options.loreScan=C.scanText(options,task,SillyTavern.getContext().chat||[],priorChain);
  busy=true;busyTask='generation';editing=false;page='create';mobilePane='result';
  controller=new AbortController();const signal=controller.signal;runId=H.uuid();let partial='';
  const record={
@@ -200,7 +197,7 @@ async function generate(action='new'){
    if(selected!=='character'&&!(refs.players||[]).length)throw new Error('AU 대상으로 사용할 유저 페르소나가 없어요. 현재 채팅에서 페르소나를 선택해 주세요.');
   }
   const useSTContext=bundle.cid==='st-current'&&options.mode!=='facet',prior=regular?priorChain:action==='regenerate'?null:previous;
-  let fitted,messages;
+  let fitted,messages,native;
   if(options.mode==='facet'){
    const facet=SideFacet.clean(options.facet);
    const previousPlan=previous?.mode==='facet'&&previous.facetPlan?previous.facetPlan:null;
@@ -244,8 +241,9 @@ async function generate(action='new'){
    if(fitted.tokens>options.inputMaxTokens)throw new Error('승인한 정보와 이전 결과가 입력 한도를 넘어요. 입력 한도를 높이거나 이전 내용을 줄여 주세요.');
    record.inputTokens=planningInput+fitted.tokens;
   }else{
-   const extra={lore:useSTContext?bundle.lore:null,regen:action==='regenerate'};
-   const taskMessages=useSTContext?[{role:'user',content:C.contextualPrompt(options,task,prior,baseAction,extra)}]:C.messages(options,bundle.ctx,task,prior,baseAction,extra);
+   const extra={regen:action==='regenerate'};
+   if(useSTContext)native=C.nativeTurns(options,task,prior,baseAction,extra);
+   const taskMessages=useSTContext?[{role:'user',content:native.final}]:C.messages(options,bundle.ctx,task,prior,baseAction,extra);
    taskMessages.push(...C.auxiliaryTurns(options,options.mode));
    fitted=await fitTokenBudget(taskMessages,options.inputMaxTokens,bundle.counter);
    if(fitted.dropped)bundle.ctx.warnings.push('전체 입력 한도에 맞춰 오래된 참고 대화 '+fitted.dropped.toLocaleString()+'개를 추가로 제외했어요.');
@@ -255,14 +253,26 @@ async function generate(action='new'){
   messages=fitted.messages;
   if(options.mode!=='facet')say(useSTContext?(options.loreMode==='selected'?'실리태번 현재 프롬프트 · 직접 선택한 로어북 엔트리 사용':'실리태번 현재 프롬프트 · 캐릭터/월드인포/채팅 컨텍스트 사용'):describe(bundle.ctx));
   record.tokenizer=bundle.counter.info();checkTask(target,signal);
-  // ST path, continue/revise: earlier parts join the chat history itself (after the RP up to the series anchor),
-  // and the final user turn is only the short request.
-  const nativeConversation=useSTContext?C.nativeTurns(options,task,prior,baseAction,{lore:bundle.lore,regen:action==='regenerate'}):null;
-  const recapCounts=nativeConversation?await Promise.all(nativeConversation.recaps.map(t=>bundle.counter.text(t))):null;
-  const digest=nativeConversation?await seriesSynopsis(nativeConversation,options,bundle.cid,recapCounts):null;
-  const history=useSTContext?{limit:options.scope==='all'?null:Number(options.scope),anchor:action!=='new'?anchor:null,exclude:options.historyExclude===true,append:nativeConversation?.turns||null,recaps:nativeConversation?.recaps||null,digest,recapBudget:options.recapTokens,recapTokens:recapCounts}:undefined;
+  const conv=native;
+  const history=useSTContext?{
+   limit:options.scope==='all'?null:Number(options.scope),anchor:action!=='new'?anchor:null,exclude:options.historyExclude===true,
+   input:messages[0].content,append:conv.turns,manual:options.manualSummary,summary:bundle.chat.metadata?.summary,
+   lore:bundle.lore,recaps:conv.recaps,recapBudget:options.recapTokens,
+   async summarize(n){
+    checkTask(target,signal);
+    const recaps=conv.recaps.slice(0,n),parts=conv.parts.slice(0,n);
+    const counts=await Promise.all(recaps.map(t=>bundle.counter.text(t)));
+    const digest=await seriesSynopsis({parts,recaps},options,bundle.cid,counts,true);
+    checkTask(target,signal);return digest;
+   }
+  }:undefined;
   let historyReport=null;
-  record.content=await sendGeneration({connectionId:bundle.cid,messages,parameters:{maxTokens:options.maxTokens},streaming:false,runId,useSillyTavernContext:useSTContext,selectedLoreOnly:useSTContext&&options.loreMode==='selected',quietPrompt:useSTContext?(nativeConversation?nativeConversation.final:messages[0]?.content):undefined,auxiliaryTurns:options.mode!=='facet'?C.auxiliaryTurns(options,options.mode):[],marker:C.MARKER,history,forceExtensions:useSTContext?[...(s.forceExtensions||[])]:undefined,presetName:useSTContext?options.stPreset||'':undefined,onHistory:r=>historyReport=r},options,options.mode==='facet'?'다면 · AU 프로필 작성':action,t=>{partial=t;showLive(t);},bundle.counter);
+  const payload={connectionId:bundle.cid,messages,parameters:useSTContext?{}:{maxTokens:options.maxTokens},
+   runId,useSillyTavernContext:useSTContext,selectedLoreOnly:useSTContext&&options.loreMode==='selected',
+   lore:bundle.lore,history,auxiliaryTurns:regular?C.auxiliaryTurns(options,options.mode):[],
+   forceExtensions:useSTContext?[...(s.forceExtensions||[])]:undefined,presetName:useSTContext?options.stPreset||'':undefined,
+   onHistory:r=>historyReport=r};
+  record.content=await sendGeneration(payload,options,options.mode==='facet'?'다면 · AU 프로필 작성':action,t=>{partial=t;showLive(t);},bundle.counter);
   record.content=C.stripReasoning(record.content,options.reasoningBlocks);
   if(C.RECAP_MODES.has(record.mode)){const split=C.splitRecap(record.content);record.content=split.content;if(split.recap)record.recap=split.recap;}
   record.outputTokens=await bundle.counter.text(record.content);checkTask(target,signal);

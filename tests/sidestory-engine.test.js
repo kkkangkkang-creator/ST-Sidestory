@@ -18,15 +18,11 @@ test('continuation turn: earlier parts with their own requests, full previous pa
  assert.deepEqual(chain.map(r=>r.id),['p1','p2b']);
  const s=C.settings({mode:'story'});
  const text=C.contextualPrompt(s,'그 다음날 아침',chain,'continue');
- assert(text.startsWith('<SIDESTORY>'));assert(text.trim().endsWith('</SIDESTORY>'));
- assert(text.includes('<part n="1">\n싸움이 시작됐다.'));assert(!text.includes('두 사람이 싸운 이야기'));
- assert(text.includes('<previous_part n="2">'));
- assert(text.includes('<resume_point>\n며칠이 지났다.\n\n그가 먼저 문을 두드렸다.\n</resume_point>'));
- assert(text.includes('Part 3 of an ongoing side story'));
- assert(!text.includes('초안'),'superseded draft never reaches the prompt');
- assert(!/standalone episode/i.test(text));
- const order=['<preset_scope>\n','<mode name="story">\n','<timeline>\n','<story_so_far>\n','<previous_part n','<resume_point>\n','<user_request>\n','<task>\n','<output>\n'].map(tag=>text.indexOf(tag));
- assert(order.every((v,i)=>v>=0&&(i===0||v>order[i-1])),'blocks keep their order with the request near the end');
+ assert.equal(text.endsWith('그 다음날 아침'),true);
+ assert(!/<SIDESTORY>|<resume_point>|<preset_scope>|<previous_part|<mode |<user_request>/.test(text));
+ assert(!text.includes('문을 두드렸다.')&&!text.includes('초안'));
+ assert(text.includes('Continue with part 3'));
+ assert.deepEqual(C.nativeTurns(s,'ASK',chain,'continue').turns.map(t=>t.content),chain.map((p,i)=>'[Article '+(i+1)+']\n'+p.content));
  assert(text.includes('This counts the new part only.'));
 });
 
@@ -34,9 +30,9 @@ test('long series falls back to recaps for earlier parts; revise sends the draft
  const big='가'.repeat(13000);
  const chain=[part('a',{action:'new',instruction:'A',content:big,recap:'RECAP_A'}),part('b',{action:'continue',parentId:'a',instruction:'B',content:'B 본문'}),part('c',{action:'continue',parentId:'b',instruction:'C',content:'C 본문'})];
  const s=C.settings({mode:'story'});
- const cont=C.contextualPrompt(s,'D',chain,'continue');
+ const cont=C.messages(s,null,'D',chain,'continue')[1].content;
  assert(cont.includes('RECAP_A'));assert(!cont.includes(big));
- const rev=C.contextualPrompt(s,'고쳐줘',chain,'revise');
+ const rev=C.messages(s,null,'고쳐줘',chain,'revise')[1].content;
  assert(rev.includes('<draft_to_revise>\nC 본문'));assert(rev.includes('<previous_part n="2">'));
  assert(!rev.includes('<resume_point>'));assert(!rev.includes('<timeline>'),'a revision keeps the original timing');
  assert(rev.includes('Revise <draft_to_revise>'));
@@ -44,7 +40,7 @@ test('long series falls back to recaps for earlier parts; revise sends the draft
 
 test('new pieces carry the selected timeline only in creative modes; regenerate asks for a fresh attempt',()=>{
  for(const [timeline,text] of Object.entries(C.TIMELINES)){
-  assert(C.contextualPrompt(C.settings({mode:'story',timeline}),'X').includes(text));
+  assert.equal(C.contextualPrompt(C.settings({mode:'story',timeline}),'X').includes(text),timeline!=='auto');
  }
  assert(!C.contextualPrompt(C.settings({mode:'analysis',timeline:'past'}),'X').includes('<timeline>'));
  assert(C.contextualPrompt(C.settings({mode:'story'}),'X',null,'regenerate').includes('fresh attempt'));
@@ -52,8 +48,8 @@ test('new pieces carry the selected timeline only in creative modes; regenerate 
 });
 
 test('preset scope is editable, removable, and never sent on a separate connection',()=>{
- assert(C.contextualPrompt(C.settings({mode:'story'}),'X').includes(C.PRESET_SCOPE));
- assert(C.contextualPrompt(C.settings({mode:'story',presetScope:'MY SCOPE'}),'X').includes('<preset_scope>\nMY SCOPE\n</preset_scope>'));
+ assert.equal(C.settings({mode:'story'}).presetScope,'');
+ assert(C.contextualPrompt(C.settings({mode:'story',presetScope:'MY SCOPE'}),'X').startsWith('MY SCOPE\n'));
  assert(!C.contextualPrompt(C.settings({mode:'story',presetScope:'  '}),'X').includes('<preset_scope>'));
  const rows=C.messages(C.settings({mode:'story'}),{text:'{"dialogue":[]}'},'X');
  assert(!rows[1].content.includes('<preset_scope>'));assert(rows[1].content.includes('<SIDESTORY>'));
@@ -137,22 +133,22 @@ test('structure report carries roles, sizes and tag names but no prompt text',()
 test('continuation on the ST path: earlier parts become chat history, final turn is a short request',async()=>{
  const chain=[part('a',{action:'new',instruction:'싸운 이야기',content:'싸웠다.\n\n문이 닫혔다.'}),part('b',{action:'continue',parentId:'a',instruction:'그 다음 날',content:'아침이 왔다.'})];
  const conv=C.nativeTurns(C.settings({mode:'story'}),'화해까지',chain,'continue');
- assert.deepEqual(conv.turns.map(t=>t.role),['user','assistant','user','assistant']);
- assert.equal(conv.turns[0].content,'OOC: Side Story — part 1');assert.equal(conv.turns[3].content,'아침이 왔다.');
- assert(!conv.final.includes('<previous_part'));assert(!conv.final.includes('싸웠다.'),'parts are not repeated in the request');
- assert(conv.final.includes('<resume_point>\n아침이 왔다.'));assert(conv.final.includes('Part 3 of an ongoing side story'));
- assert.equal(C.nativeTurns(C.settings({mode:'story'}),'X',null,'new'),null);
+ assert.deepEqual(conv.turns.map(t=>t.role),['assistant','assistant']);
+ assert.equal(conv.turns[1].content,'[Article 2]\n아침이 왔다.');
+ assert(!conv.final.includes('아침이 왔다.')&&!conv.final.includes('싸웠다.'));
+ assert(conv.final.includes('Continue with part 3'));
+ assert.deepEqual(C.nativeTurns(C.settings({mode:'story'}),'X',null,'new').turns,[]);
  const rev=C.nativeTurns(C.settings({mode:'story'}),'고쳐줘',chain,'revise');
- assert.equal(rev.turns.at(-1).content,'아침이 왔다.');assert(rev.final.includes('The draft to revise is the last message of the chat history'));
+ assert(rev.final.includes('Revise the last article'));assert(rev.turns.at(-1).content.endsWith('아침이 왔다.'));
 
  const {c}=stContext();c.name2='A';const host=createSTHost({context:()=>c});
  let seen;c.generateQuietPrompt=async()=>{const chat=c.chat.filter(m=>!m.is_system).map(m=>({...m}));await globalThis.sideStoryGenerateInterceptor(chat,0,()=>{},'quiet');seen=chat;return 'ok';};
  let info;
- await host.generate({useSillyTavernContext:true,quietPrompt:conv.final,history:{limit:2,anchor:null,exclude:false,append:conv.turns},onPromptReady:x=>info=x});
- assert.deepEqual(seen.map(m=>[!!m.is_user,m.mes]),[[true,'m4'],[false,'m5'],[true,conv.turns[0].content],[false,'싸웠다.\n\n문이 닫혔다.'],[true,conv.turns[2].content],[false,'아침이 왔다.']]);
- assert.equal(seen[3].name,'A');assert.equal(seen[2].name,'유저');assert.equal(info.history.appended,4);
- await host.generate({useSillyTavernContext:true,quietPrompt:conv.final,history:{exclude:true,append:conv.turns}});
- assert.equal(seen.length,4,'series only when the RP is excluded');
+ await host.generate({useSillyTavernContext:true,history:{input:conv.final,limit:2,anchor:null,exclude:false,append:conv.turns},onPromptReady:x=>info=x});
+ assert.deepEqual(seen.map(m=>[!!m.is_user,m.mes]),[[true,'m4'],[false,'m5'],[false,conv.turns[0].content],[false,conv.turns[1].content],[true,conv.final]]);
+ assert.equal(seen[3].name,'A');assert.equal(seen[4].name,'유저');assert.equal(info.history.appended,2);
+ await host.generate({useSillyTavernContext:true,history:{input:conv.final,exclude:true,append:conv.turns}});
+ assert.equal(seen.length,3,'only series and request when RP is excluded');
  host.cleanup();
 });
 

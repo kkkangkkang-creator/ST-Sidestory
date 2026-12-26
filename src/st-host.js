@@ -117,6 +117,24 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         const set=new Set(keep);
         for(let k=chat.length-1;k>=0;k--)if(!set.has(k))chat.splice(k,1);
         report.after=chat.length;
+        if(plan.input){
+            const c=get(),expand=t=>typeof c.substituteParams==='function'?c.substituteParams(t):t;
+            const add=(user,mes)=>chat.push({name:String(user?c.name1||'User':c.name2||'Assistant'),is_user:user,is_system:false,mes,send_date:new Date().toISOString(),extra:{sideStory:true}});
+            // Only the copy ST hands its interceptors is touched. Keep the real chat and preset untouched.
+            pending.historyTurns=chat.map(m=>({content:String(m.mes||'')}));
+            for(const row of plan.append||[])add(false,row.content);
+            report.appended=plan.append?.length||0;
+            const refs=[];
+            if(plan.manual?.trim())refs.push('[Summary]\n'+plan.manual.trim());
+            const entries=(plan.lore||[]).filter(b=>b.entries.length);
+            if(entries.length)refs.push('<world_info>\n'+JSON.stringify(entries)+'\n</world_info>');
+            if(refs.length){pending.loreText=expand(refs.join('\n\n'));add(false,pending.loreText);}
+            pending.input=expand(plan.input);
+            add(true,pending.input);
+            for(const row of pending.auxiliaryTurns)add(row.role==='user',expand(row.content));
+            pending.historyReport=report;
+            return;
+        }
         if(Array.isArray(plan.append)&&plan.append.length){
             const c=get(),date=new Date().toISOString();
             for(const m of plan.append){
@@ -196,6 +214,75 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         if(upTo&&dropped.some(i=>i<upTo))lines.unshift(`Parts 1–${upTo}, story so far: ${String(digest.text).trim()}`);
         chat[at]={...chat[at],content:`OOC: Side Story so far — earlier parts that did not fit in the chat history, summarized:\n${lines.join('\n')}\n\n`+chat[at].content};
     }
+    // ST has already placed preset blocks and trimmed the history. Never relocate the user
+    // input past the post-history instructions or reinsert trimmed dialogue.
+    async function auditHistory(data,signal){
+        const p=pending,plan=p.history,chat=data.chat,c=get();
+        if(!p.input||!p.historyReport)throw Error('ST가 채팅 기록을 구성하지 못했어요. 확장을 새로고침해 주세요.');
+        const contains=(m,value)=>textOf(m).replace(/\r/g,'').includes(value.replace(/\r/g,''));
+        const at=chat.findLastIndex(m=>m.role==='user'&&contains(m,p.input));
+        if(at<0)throw Error('요청이 채팅 기록에서 빠졌어요. 프리셋의 Chat History와 컨텍스트 한도를 확인해 주세요.');
+        const before=chat.slice(0,at),report=p.historyReport;
+        if(p.loreText&&!before.some(m=>contains(m,p.loreText)))throw Error('선택한 월드인포 또는 요약이 컨텍스트에 들어가지 않아요. 항목을 줄여 주세요.');
+        if(plan.append?.length&&!before.some(m=>textOf(m).includes('[Article '+plan.append.length+']\n')))throw Error('바로 앞 아티클이 빠졌어요. 입력 한도를 늘리거나 참고 자료를 줄여 주세요.');
+        const full=chat.map(textOf).join('\n'),force=new Set(p.forceExtensions);
+        const refs=[];
+        const push=(label,t)=>{
+            const value=String(t||'').trim();
+            if(!value||full.includes(value)||refs.some(r=>r.content.includes(value)))return false;
+            refs.push({role:'assistant',content:'['+label+']\n'+value});return true;
+        };
+        p.extensionReport=extensionPrompts().map(x=>{
+            const text=c.substituteParams?c.substituteParams(x.text):x.text;
+            const found=reported(text,full);
+            const forced=!found&&force.has(x.key)&&push(x.label,text);
+            return {key:x.key,label:x.label,memory:x.memory,length:x.text.length,included:found||forced,forced};
+        });
+        if(plan.summary&&!reported(plan.summary,full))push('Chat summary',plan.summary);
+        const parts=plan.append||[],retained=parts.map((m,i)=>before.findIndex(r=>r.role==='assistant'&&textOf(r).includes('[Article '+(i+1)+']\n')));
+        let lost=retained.findIndex(i=>i>=0);
+        if(lost<0)lost=parts.length;
+        const counter=tokenCounter('st-current');
+        const max=Number(c.chatCompletionSettings?.openai_max_context),out=Number(c.chatCompletionSettings?.openai_max_tokens)||0;
+        let room=Number.isFinite(max)&&max>out&&(lost||refs.length)?max-out-await counter.messages(chat)-32:Infinity;
+        if(refs.length)room-=await counter.messages(refs);
+        // When ST has packed the context, trade only old articles for recaps.
+        // Leave the latest article and every preset row in place.
+        const remove=[];
+        const target=lost?Math.min(plan.recapBudget||3000,(await counter.text(plan.recaps.slice(0,lost).join('\n')))+24):0;
+        while(room<target&&lost<parts.length-1&&retained[lost]>=0){
+            const idx=retained[lost++];
+            remove.push(idx);room+=await counter.text(textOf(chat[idx]));retained[lost-1]=-1;
+        }
+        if(room<0&&refs.length)throw Error('요약이 들어갈 자리가 부족해요. 컨텍스트 한도나 직접 넣기 설정을 확인해 주세요.');
+        let budget=Math.min(room-16,plan.recapBudget||3000);
+        if(lost&&budget>0){
+            const digest=await plan.summarize?.(lost);
+            check(signal);
+            const lines=[];let covered=0;
+            if(digest?.text){
+                const line='1–'+digest.upTo+'. '+digest.text;
+                const cost=await counter.text(line)+2;
+                if(cost<=budget){lines.push(line);budget-=cost;covered=digest.upTo;}
+            }
+            const recent=[];
+            for(let i=lost-1;i>=covered;i--){
+                const line=(i+1)+'. '+plan.recaps[i],cost=await counter.text(line)+2;
+                if(cost>budget)continue;
+                recent.unshift(line);budget-=cost;
+            }
+            report.summarized=covered+recent.length;
+            if(lines.length||recent.length)refs.push({role:'assistant',content:'[Article summaries]\n'+lines.concat(recent).join('\n')});
+        }
+        if(parts.length)report.parts={total:parts.length,full:retained.filter(i=>i>=0).length,summarized:report.summarized||0,omitted:Math.max(0,lost-(report.summarized||0))};
+        const checked=p.historyTurns.filter(m=>probesOf(m.content).length);
+        report.checked=checked.length;report.found=checked.filter(m=>reported(m.content,full)).length;
+        for(const i of remove.sort((a,b)=>b-a))chat.splice(i,1);
+        const historyStart=(retained.find(i=>i>=0)??at)-remove.length;
+        if(refs.length)chat.splice(historyStart,0,...refs);
+        report.inputIndex=at+refs.length-remove.length;
+        p.finalPrompt=structuredClone(chat);
+    }
     function shapePrompt(data) {
         if(!pending||data?.dryRun||!Array.isArray(data?.chat))return;
         for(let i=data.chat.length-1;i>=0;i--)if(pending.auxInserted?.has(data.chat[i]))data.chat.splice(i,1);
@@ -217,7 +304,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         }
         pending.finalPrompt=structuredClone(chat);
     }
-    globalThis[INTERCEPTOR]=async(chat,contextSize,abort,type)=>{try{interceptHistory(chat,type);}catch(e){console.warn('[Side Story] history interceptor failed',e);}};
+    globalThis[INTERCEPTOR]=async(chat,contextSize,abort,type)=>{try{interceptHistory(chat,type);}catch(e){if(pending?.history?.input){pending.failure=e;abort?.(true);}console.warn('[Side Story] history interceptor failed',e);}};
     cleanups.push(()=>{if(globalThis[INTERCEPTOR])delete globalThis[INTERCEPTOR];});
     async function entries(name, signal) {
         check(signal);
@@ -399,6 +486,18 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
     async function generate(payload, signal) {
         check(signal);
         const c=get(),viaProfile=(payload.connectionId||'st-current')!=='st-current'||(payload.stream===true&&!payload.useSillyTavernContext&&streamingSupported());
+        // This job is intentionally run inside the final history audit. Do not re-enter
+        // generateQuietPrompt or change ST's temporary output limit.
+        if(payload.nested&&pending?.auditing){
+            if(viaProfile){
+                const service=connectionService(),id=payload.connectionId;
+                if(!profiles().some(x=>x.id===id)||!service?.sendRequest)throw Error('요약용 연결을 찾지 못했어요.');
+                const result=await service.sendRequest(id,structuredClone(payload.messages),payload.parameters.maxTokens,{stream:false,signal,extractData:true,includePreset:true,includeInstruct:true});
+                check(signal);return typeof result==='string'?result:result?.content||'';
+            }
+            if(streamingSupported())return streamChat(payload.messages,signal,null,payload.parameters.maxTokens);
+            throw Error('이 ST 버전에서는 줄거리에 별도 요약용 연결이 필요해요.');
+        }
         if(running&&!viaProfile)throw new Error('이전 API 요청이 종료될 때까지 잠시 기다려 주세요.');
         if((typeof state.isGenerating==='function' && state.isGenerating()) || (typeof c.isGenerating==='function'?c.isGenerating():c.isGenerating) || c.isSendPress)throw new Error('본편 생성이 끝난 뒤 다시 시도해 주세요.');
         const id=payload.connectionId||'st-current',service=connectionService();
@@ -410,10 +509,20 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         } else {
             if(payload.useSillyTavernContext) {
                 if(typeof c.generateQuietPrompt!=='function')throw new Error('현재 실리태번 프롬프트를 사용하려면 generateQuietPrompt를 지원하는 실리태번 버전이 필요해요.');
-                const quietPrompt=String(payload.quietPrompt||payload.messages?.map(m=>m.content).filter(Boolean).join('\n\n')||'');
+                const qr=!!payload.history?.input;
+                const quietPrompt=qr?'':String(payload.quietPrompt||payload.messages?.map(m=>m.content).filter(Boolean).join('\n\n')||'');
                 send=async()=>{
                     const readyEvent=c.eventTypes?.CHAT_COMPLETION_PROMPT_READY,events=c.eventSource;
-                    const ready=data=>{try{shapePrompt(data);}catch(e){console.warn('[Side Story] prompt shaping failed',e);}};
+                    const ready=data=>{
+                        if(qr){
+                            if(!pending||data?.dryRun||!Array.isArray(data?.chat)||pending.auditing||pending.finalPrompt)return;
+                            const job=pending;job.auditing=true;
+                            return auditHistory(data,signal).catch(e=>{
+                                job.failure=e;
+                                (state.stopGeneration||c.stopGeneration)?.();
+                            }).finally(()=>{job.auditing=false;});
+                        }
+                        try{shapePrompt(data);}catch(e){console.warn('[Side Story] prompt shaping failed',e);}};
                     const shaping=payload.asUserTurn!==false&&readyEvent&&typeof events?.on==='function';
                     const cc=c.chatCompletionSettings||{};
                     // Connection facts only (no prompt text): used by the content-free structure report.
@@ -426,13 +535,25 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
                     try{return await withPreset(payload.presetName||'',quietRun);}
                     finally{
                         if(shaping)events.removeListener?.(readyEvent,ready);
-                        payload.onPromptReady?.({messages:pending.finalPrompt||null,history:pending.historyReport||null,meta:pending.meta,extensions:pending.extensionReport||null});
+                        payload.onPromptReady?.({messages:pending.finalPrompt||null,history:pending.historyReport||null,meta:pending.meta,extensions:pending.extensionReport||null,books:pending.books});
                         pending=null;
                     }
                 };
                 const quietRun=async()=>{
                     // Only the local scan arrays are changed; stored books and entry objects stay untouched.
                     const event=c.eventTypes?.WORLDINFO_ENTRIES_LOADED,events=c.eventSource;
+                    const activated=c.eventTypes?.WORLD_INFO_ACTIVATED;
+                    const capture=rows=>{
+                        const books=new Map();
+                        for(const row of rows||[]){
+                            const name=String(row.world||'ST');
+                            if(!books.has(name))books.set(name,[]);
+                            books.get(name).push(String(row.comment||row.uid||'제목 없음'));
+                        }
+                        if(pending)pending.books=[...books].map(([name,entries])=>({name,entries}));
+                    };
+                    const observe=qr&&!payload.selectedLoreOnly&&activated&&events?.on&&events?.removeListener;
+                    if(observe){pending.books=[];events.on(activated,capture);}
                     const filter=rows=>{for(const key of ['globalLore','characterLore','chatLore','personaLore'])if(Array.isArray(rows[key]))rows[key].splice(0);};
                     if(payload.selectedLoreOnly&&(!event||typeof events?.on!=='function'||typeof events?.removeListener!=='function'))throw new Error('엔트리 직접 선택은 WORLDINFO_ENTRIES_LOADED를 지원하는 ST 버전이 필요해요. ST를 업데이트하거나 ST 설정 따르기를 선택해 주세요.');
                     if(payload.selectedLoreOnly)events.on(event,filter);
@@ -448,12 +569,12 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
                     // Streaming: once ST has the final request, send that same request as a stream and stop ST's own copy before it leaves.
                     const afterType=c.eventTypes?.GENERATE_AFTER_DATA,stopST=state.stopGeneration||c.stopGeneration;let streamed=null;
                     const streaming=payload.stream===true&&streamingSupported()&&afterType&&typeof stopST==='function'&&typeof events?.on==='function';
-                    const afterData=async(data,dryRun)=>{if(dryRun||streamed||!Array.isArray(data?.prompt))return;streamed={text:'',error:null};try{streamed.text=await streamChat(data.prompt,signal,payload.onStream);}catch(e){streamed.error=e;}finally{try{stopST();}catch{}}};
+                    const afterData=async(data,dryRun)=>{if(dryRun||streamed||pending?.auditing||pending?.failure||!Array.isArray(data?.prompt))return;streamed={text:'',error:null};try{streamed.text=await streamChat(data.prompt,signal,payload.onStream);}catch(e){streamed.error=e;}finally{try{stopST();}catch{}}};
                     if(streaming)events.on(afterType,afterData);
                     if(pending)pending.meta={...pending.meta,streaming};
-                    try{const out=await c.generateQuietPrompt({quietPrompt,quietToLoud:false,responseLength:payload.parameters?.maxTokens,removeReasoning:true,...(quietName?{quietName}:{})});if(streamed){if(streamed.error)throw streamed.error;return streamed.text;}return out;}
-                    catch(e){if(streamed){if(streamed.error)throw streamed.error;return streamed.text;}throw e;}
-                    finally{if(streaming)events.removeListener?.(afterType,afterData);if(extra&&live.openai_max_context===ctx+extra)live.openai_max_context=ctx;if(payload.selectedLoreOnly)events.removeListener(event,filter);}
+                    try{const out=await c.generateQuietPrompt({quietPrompt,quietToLoud:false,responseLength:payload.parameters?.maxTokens,removeReasoning:true,...(quietName?{quietName}:{})});if(pending?.failure)throw pending.failure;if(streamed){if(streamed.error)throw streamed.error;return streamed.text;}return out;}
+                    catch(e){if(pending?.failure)throw pending.failure;if(streamed){if(streamed.error)throw streamed.error;return streamed.text;}throw e;}
+                    finally{if(observe)events.removeListener(activated,capture);if(streaming)events.removeListener?.(afterType,afterData);if(extra&&live.openai_max_context===ctx+extra)live.openai_max_context=ctx;if(payload.selectedLoreOnly)events.removeListener(event,filter);}
                 };
             } else {
                 if(!(payload.stream===true&&streamingSupported())&&typeof c.generateRaw!=='function')throw new Error('generateRaw를 지원하는 실리태번 버전이 필요해요.');

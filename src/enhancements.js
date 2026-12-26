@@ -1,9 +1,57 @@
 let translationShown=false,translationDraft=null,translationPreview=null;
-const loreEntryCache={},loreEntryErrors={};
+const loreEntryCache=Object.create(null),loreEntryErrors=Object.create(null);
 function generationConnection(){return field('생성용 API 연결',select('connectionId',[['','채팅 연결 / 기본 연결'],...connections.map(c=>[c.id,c.name+' · '+(c.model||c.provider)])]));}
 function pickList(key,items){return `<div class="pick-list">${items.map(([id,name])=>`<label><input type="checkbox" data-pick="${key}" value="${E(id)}" ${s[key].includes(id)?'checked':''}><span>${E(name)}</span></label>`).join('')||'<span class="hint">없음</span>'}</div>`;}
-function loreEntriesView(id){if(loreEntryErrors[id])return `<p class="inline-error">${E(loreEntryErrors[id])}</p>`;if(!loreEntryCache[id])return '<p class="hint">불러오는 중…</p>';const entries=loreEntryCache[id],chosen=s.loreEntries[id]??entries.filter(e=>H.truth(e.enabled)).map(e=>e.id);return `<div class="lore-entry-actions"><button data-lore-bulk="all" data-lore-book="${E(id)}">전체 선택</button><button data-lore-bulk="none" data-lore-book="${E(id)}">전체 해제</button></div><p class="hint">직접 체크한 엔트리는 활성 키워드와 관계없이 포함해요.</p><div class="pick-list">${entries.map(e=>`<label><input type="checkbox" data-lore-entry="${E(id)}" value="${E(e.id)}" ${chosen.includes(e.id)?'checked':''}><span>${E(e.comment||e.name||'(제목 없음)')}</span></label>`).join('')||'엔트리 없음'}</div>`;}
-async function loadLoreEntries({force=false}={}){await Promise.all(s.loreIds.map(async id=>{if(force){delete loreEntryCache[id];delete loreEntryErrors[id];}if(!loreEntryCache[id])try{loreEntryCache[id]=await get('/lorebooks/'+encodeURIComponent(id)+'/entries');delete loreEntryErrors[id];}catch(e){loreEntryErrors[id]=e.message;}const el=$('entries-'+id);if(el)el.innerHTML=loreEntriesView(id);}));}
+let loreQuery='',loreFilter='all',loreEpoch=0;
+function manualLoreMode(){return !usesSTConnection()||s.mode==='facet'||s.loreMode==='selected';}
+function loreLabel(){return !manualLoreMode()?'ST 설정 따르기':(s.loreKeywordScan?'키워드 자동':'항상 포함')+' · '+s.loreIds.length+'권';}
+function chosenIds(id){
+ const entries=loreEntryCache[id]||[];
+ return new Set(s.loreEntries[id]??entries.filter(e=>H.truth(e.enabled)).map(e=>e.id));
+}
+function entryList(id){
+ const chosen=chosenIds(id),words=loreQuery.trim().toLowerCase();
+ const entries=(loreEntryCache[id]||[]).filter(e=>{
+  const kind=!e.enabled?'off':e.constant?'constant':'keyword';
+  return (loreFilter==='all'||loreFilter===kind||(loreFilter==='checked'&&chosen.has(e.id)))&&[e.name,e.key,e.keysecondary].join(' ').toLowerCase().includes(words);
+ });
+ return entries.map(e=>{
+  const keys=[e.key,e.keysecondary].flat().filter(Boolean).join(', ');
+  return `<div class="lore-line"><label><input type="checkbox" data-lore-entry="${E(id)}" value="${E(e.id)}" ${chosen.has(e.id)?'checked':''}><span>${E(e.name)}<small>${!e.enabled?'ST 꺼짐 · ':''}${e.constant?'상시':keys?'키워드 · '+E(keys):'키워드 없음 · 항상 포함'}</small></span></label><details data-key="entry-${E(id)}-${E(e.id)}"><summary>내용</summary><p>${E(e.content)}</p></details></div>`;
+ }).join('')||'<p class="hint pad">조건에 맞는 엔트리가 없어요.</p>';
+}
+function loreEntriesView(id){
+ if(loreEntryErrors[id])return `<p class="inline-error">${E(loreEntryErrors[id])}</p>`;
+ if(!loreEntryCache[id])return '<p class="hint">불러오는 중…</p>';
+ const bulk=(v,t)=>`<button data-lore-bulk="${v}" data-lore-book="${E(id)}">${t}</button>`;
+ return `<div class="lore-entry-actions">${bulk('reset','ST 활성 상태')}${bulk('all','모두 선택')}${bulk('none','모두 해제')}</div>
+ <p class="hint">이 책 전체에 적용해요. ‘모두 선택’은 ST에서 꺼 둔 항목도 포함해요.</p>
+ <div class="lore-search"><input id="lore-search" type="search" aria-label="엔트리 검색" placeholder="제목이나 키워드 검색" value="${E(loreQuery)}"><select id="lore-filter" aria-label="활성 방식">${[['all','전체'],['constant','상시'],['keyword','키워드'],['off','ST 꺼짐'],['checked','선택됨']].map(([k,v])=>opt(k,v,loreFilter)).join('')}</select></div>
+ <div class="lore-list" id="lore-list">${entryList(id)}</div>`;
+}
+async function loadLoreEntries({force=false}={}){
+ const epoch=++loreEpoch;
+ if(force)for(const k of Object.keys(loreEntryCache))delete loreEntryCache[k];
+ if(sheet!=='lore'||!manualLoreMode())return;
+ await Promise.all(s.loreIds.map(async id=>{
+  if(loreEntryCache[id])return;
+  try{const rows=await get('/lorebooks/'+encodeURIComponent(id)+'/entries');if(epoch===loreEpoch){loreEntryCache[id]=rows;delete loreEntryErrors[id];}}
+  catch(e){if(epoch===loreEpoch)loreEntryErrors[id]=e.message;}
+ }));
+ if(epoch===loreEpoch&&alive&&sheet==='lore')paintSheet();
+}
+async function previewLore(){
+ const el=$('lore-preview'),o=referenceOptions();if(!el)return;
+ const continuing=mobilePane==='result'&&current?.chatId===chatId&&current.mode!=='facet';
+ const task=continuing?(followupText('continue')||'앞의 결과를 바탕으로 다음 내용을 이어서 작성해줘.'):o.request.trim();
+ o.loreScan=C.scanText(o,task,SillyTavern.getContext().chat||[],continuing?C.seriesChain(records,current):null);
+ el.textContent='확인 중…';
+ const books=await collectLore(o,stHost.currentChat());
+ const n=books.reduce((v,b)=>v+b.entries.length,0);
+ const tokens=n?await stHost.tokenCounter(o.connectionId).text(JSON.stringify(books.filter(b=>b.entries.length))):0;
+ if(el!==$('lore-preview'))return;
+ el.innerHTML=`<b>${continuing?'이어쓰기':'새로 쓰기'} 예상 · ${n}개 · 약 ${tokens.toLocaleString()}토큰</b>${books.map(b=>`<p>${E(b.name)} · ${E(b.entries.map(e=>e.name).join(', ')||'없음')}</p>`).join('')}`;
+}
 function diagnosticsView(){return `<div class="stack"><p>${E(notice||'준비됐어요.')}</p><details id="error-log" ${error?'open':''}><summary>최근 오류 상세</summary><button id="copy-error">복사</button><pre id="error-text">${E(error||'오류가 없어요.')}</pre></details></div>`;}
 function displayRecord(){if(current&&translationShown&&translationPreview?.id===current.id)return {...current,content:translationPreview.content,translation:true};return current&&translationShown&&current.translationView?{...current,...current.translationView,translation:true}:current;}
 function switchTranslation(show){translationDraft=null;translationShown=!!show&&!!current?.translationView;editing=false;raw=false;render();}

@@ -62,9 +62,9 @@ function setContinueKnob(t){const key=t.dataset.continueKnob;continuationKnobs={
 /* ---------- series synopsis: when the summaries of earlier parts outgrow the budget, the oldest fold into one running synopsis */
 const SYNOPSIS_BATCH=60;
 function synopsisSystem(o){return `You condense the summaries of earlier parts of an ongoing side story into one running synopsis the writer will rely on. Keep the key events in order, how relationships and situations changed, promises, secrets and unresolved threads, and names exactly as written. Drop scene detail and wording. Write in ${o.language||'the language of the summaries'}, about ${o.digestTokens} tokens, as plain prose paragraphs without headings or lists. Return only the synopsis.`;}
-async function summarizeWith(o,cid,system,user,label,maxTokens){const counter=stHost.tokenCounter(cid);const text=await sendGeneration({connectionId:cid,messages:[{role:'system',content:system},{role:'user',content:user}],parameters:{maxTokens},streaming:false,runId:H.uuid()},o,label,()=>{},counter);return C.stripReasoning(String(text||''),o.reasoningBlocks).trim();}
+async function summarizeWith(o,cid,system,user,label,maxTokens,nested=false){const counter=stHost.tokenCounter(cid);const text=await sendGeneration({connectionId:cid,messages:[{role:'system',content:system},{role:'user',content:user}],parameters:{maxTokens},nested,streaming:false,runId:H.uuid()},o,label,()=>{},counter);return C.stripReasoning(String(text||''),o.reasoningBlocks).trim();}
 /** Returns {upTo,text} when older parts are folded into a synopsis, building or extending the cached one as needed. */
-async function seriesSynopsis(conv,o,fallbackCid,counts){
+async function seriesSynopsis(conv,o,fallbackCid,counts,nested=false){
  const parts=conv?.parts||[],recaps=conv?.recaps||[];if(parts.length<3)return null;
  const cost=i=>Number(counts?.[i])||Math.ceil(recaps[i].length/2);
  if(recaps.reduce((n,_,i)=>n+cost(i),0)<=o.recapTokens)return null;
@@ -72,18 +72,20 @@ async function seriesSynopsis(conv,o,fallbackCid,counts){
  let room=Math.floor(o.recapTokens*0.6),upTo=parts.length;for(let i=parts.length-1;i>=0;i--){if(cost(i)>room)break;room-=cost(i);upTo=i;}
  if(upTo<1)return null;
  const ids=parts.slice(0,upTo).map(r=>r.id),root=records.find(r=>r.id===parts[0].id)||parts[0],cached=root.seriesDigest;
- const prefix=cached?.text&&cached.covers.length<=ids.length&&cached.covers.every((x,i)=>x===ids[i])?cached.covers.length:0;
+ const fingerprints=recaps.slice(0,upTo).map(t=>textHash(t));
+ const prefix=cached?.text&&cached.covers.length<=ids.length&&cached.covers.every((x,i)=>x===ids[i]&&cached.fingerprints?.[i]===fingerprints[i])?cached.covers.length:0;
  if(prefix===ids.length)return {upTo,text:cached.text};
  const cid=o.summaryConnectionId||fallbackCid||'st-current';let text=prefix?cached.text:'';
  try{
   for(let i=prefix;i<upTo;i+=SYNOPSIS_BATCH){
    const end=Math.min(upTo,i+SYNOPSIS_BATCH);say(`이전 아티클 줄거리 정리 중 · ${end}/${upTo}편`);
    const list=recaps.slice(i,end).map((t,k)=>`Part ${i+k+1}: ${t.replace(/\s*\n\s*/g,' ')}`).join('\n');
-   text=await summarizeWith(o,cid,synopsisSystem(o),`${text?`<synopsis_so_far>\n${text}\n</synopsis_so_far>\n\n`:''}<part_summaries>\n${list}\n</part_summaries>\n\nReturn the updated synopsis covering parts 1–${end}.`,'이전 아티클 줄거리 정리',o.digestTokens*2+600);
+   text=await summarizeWith(o,cid,synopsisSystem(o),`${text?`<synopsis_so_far>\n${text}\n</synopsis_so_far>\n\n`:''}<part_summaries>\n${list}\n</part_summaries>\n\nReturn the updated synopsis covering parts 1–${end}.`,'이전 아티클 줄거리 정리',o.digestTokens*2+600,nested);
    if(!text)throw new Error('줄거리 정리 응답이 비어 있어요.');
   }
  }catch(e){if(e.name==='AbortError')throw e;say('이전 아티클 줄거리를 정리하지 못해 편별 요약으로 보내요: '+e.message,true);return prefix?{upTo:prefix,text:cached.text}:null;}
- const next={...(records.find(r=>r.id===root.id)||root),seriesDigest:{covers:ids,text,createdAt:Date.now()}};await save(next);if(current?.id===next.id)current=next;
+ if(controller?.signal.aborted)throw new DOMException('중단됨','AbortError');
+ const next={...(records.find(r=>r.id===root.id)||root),seriesDigest:{covers:ids,fingerprints,text,createdAt:Date.now()}};await save(next);if(current?.id===next.id)current=next;
  return {upTo,text};
 }
 function seriesRoot(record){const line=record?.seriesId?SideSeries.ordered(seriesMembers(record)):[];return line[0]?.record||null;}
@@ -98,7 +100,7 @@ async function regenerateRecap(){if(busy||!current)return;const r=current,o=C.se
   if(!text)throw new Error('요약 응답이 비어 있어요.');recapDraft=text.slice(0,4000);if(current?.id===r.id){sheet='recap-edit';}say('새 요약을 받았어요. 확인한 뒤 저장해 주세요.');}
  catch(e){say(e.name==='AbortError'?'요약 만들기를 중단했어요.':e.message,true);}finally{busy=false;busyTask='';controller=null;if(alive)render();}}
 function synopsisBox(){const root=seriesRoot(current),d=root?.seriesDigest;
- if(!d?.text)return `<p class="hint">편이 많아져 이전 아티클 요약이 ${Number(s.recapTokens).toLocaleString()}토큰을 넘으면, 오래된 편부터 "지금까지의 줄거리"로 정리해 여기에 보여 줘요.</p>`;
+ if(!d?.text)return `<p class="hint">전문이 빠진 아티클의 요약이 ${Number(s.recapTokens).toLocaleString()}토큰을 넘으면, 오래된 편부터 "지금까지의 줄거리"로 정리해 여기에 보여 줘요.</p>`;
  return `<details class="synopsis"><summary>지금까지의 줄거리 · 1~${d.covers.length}편</summary><textarea id="digest-text" rows="10" maxlength="40000">${E(d.text)}</textarea><div class="row"><button id="digest-save" class="btn small quiet">고친 내용 저장</button><button id="digest-clear" class="btn small quiet">지우고 다음에 새로 만들기</button></div></details>`;}
 async function saveDigest(clear=false){const root=seriesRoot(current);if(!root?.seriesDigest)return;const base=records.find(r=>r.id===root.id)||root,next=clear?{...base,seriesDigest:undefined}:{...base,seriesDigest:{...base.seriesDigest,text:String($('digest-text')?.value||'').trim().slice(0,40000)}};
  if(!clear&&!next.seriesDigest.text)return;await save(next);if(current?.id===next.id)current=next;render();say(clear?'줄거리를 지웠어요. 다음 이어쓰기 때 새로 만들어요.':'줄거리를 저장했어요.');}
