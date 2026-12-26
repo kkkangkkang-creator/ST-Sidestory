@@ -78,7 +78,7 @@ test('speak: the asker line fills {{sideasker}} once, follows the setting, and i
  assert.equal(C.settings({speakAsker:'nobody'}).speakAsker,'user');
 });
 
-test('lore keyword activation: constant always, keywords with secondary logic, regex keys, no-key entries kept',()=>{
+test('lore keyword activation: constant always, keywords with secondary logic, regex keys, no-key entries excluded',()=>{
  const text='세레나가 항구 도시에 도착했다. The Tower loomed.';
  assert(C.loreActive({constant:true,key:['없음']},text));
  assert(C.loreActive({key:['항구']},text));
@@ -88,7 +88,7 @@ test('lore keyword activation: constant always, keywords with secondary logic, r
  assert(C.loreActive({key:['/Tow(er|n)/']},text));
  assert(C.loreActive({key:['항구'],selective:true,keysecondary:['세레나'],selectiveLogic:0},text));
  assert(!C.loreActive({key:['항구'],selective:true,keysecondary:['세레나'],selectiveLogic:2},text));
- assert(C.loreActive({key:[]},text));
+ assert(!C.loreActive({key:[]},text));
  const s=C.settings({});assert.equal(s.loreKeywordScan,true);assert.equal(s.loreScanDepth,3);
  assert.equal(C.settings({loreScanDepth:0}).loreScanDepth,0);
 });

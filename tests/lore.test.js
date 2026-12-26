@@ -34,8 +34,29 @@ test('selected entries include only chosen IDs, support disabled entries and emp
  const source=fs.readFileSync(new URL('../src/generation.js',import.meta.url),'utf8');
  const collect=new Function('get','H','lorebooks',source.slice(0,source.indexOf('/* Generation orchestration'))+'return collectLore;')(
   async()=>[{id:'0',enabled:true,content:'EXCLUDED'},{id:'1',enabled:false,content:'CHOSEN'}],{parseObject:v=>v||{},truth:x=>x===true},[{id:'Book',name:'Book'}]);
- const options={loreIds:['Book'],loreEntries:{Book:['1']}};
+ const options={loreIds:['Book'],loreEntries:{Book:['1']},loreKeywordScan:false};
  assert.deepEqual((await collect(options,{}))[0].entries,[{name:'',content:'CHOSEN'}]);
  options.loreEntries.Book=[];assert.deepEqual((await collect(options,{}))[0].entries,[]);
  options.loreIds=[];assert.deepEqual(await collect(options,{}),[]);
+});
+
+test('Remote exclusions belong to the active room and require a running Remote extension',async t=>{
+ const rooms={
+  [JSON.stringify(['a.png','same'])]:{excluded:['AU'],entries:{[JSON.stringify(['Book',3])]:{disable:true}}},
+  [JSON.stringify(['group:7','same'])]:{excluded:['GroupOnly']}
+ };
+ const c={getCurrentChatId:()=>'same',characterId:0,characters:[{avatar:'a.png'},{avatar:'b.png'}],extensionSettings:{stRemote:{rooms}}};
+ const original={uid:3,constant:true,disable:false,content:'text'};
+ const h=createSTHost({context:()=>c,world:{world_names:['AU','Book'],loadWorldInfo:async()=>({entries:{3:original}})}});
+ t.after(()=>{delete globalThis.remoteReleaseCard;h.cleanup();});
+ const muted=()=>h.currentChat().metadata.remoteExcluded;
+ const off=async name=>(await h.request('/lorebooks/'+name+'/entries'))[0].remoteOff;
+ assert.deepEqual(muted(),[]);
+ globalThis.remoteReleaseCard=()=>{};
+ assert.deepEqual(muted(),['AU']);
+ assert(await off('Book'));assert(!await off('Other'));
+ c.characterId=1;assert.deepEqual(muted(),[]);assert(!await off('Book'));
+ c.groupId=7;assert.deepEqual(muted(),['GroupOnly']);
+ c.groupId=null;c.characterId=0;delete globalThis.remoteReleaseCard;
+ assert.deepEqual(muted(),[]);assert(!await off('Book'));assert.equal(original.disable,false);
 });

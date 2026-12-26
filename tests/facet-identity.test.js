@@ -49,7 +49,12 @@ test('re-extraction feedback does not reintroduce rejected AU biographies',()=>{
 });
 test('generation bypasses source collection after review and never uses ST context for facet',()=>{
  const code=read('generation.js');assert(code.includes('approvedFacetPlan:useApprovedFacetPlan'));
- assert(code.includes("bundle.cid==='st-current'&&options.mode!=='facet'"));
+ const usesST=new Function(code+';return usesSTContext;')();
+ assert(code.includes('usesSTContext(options,bundle.cid)'));
+ for(const cid of ['', 'st-current', 'profile']){
+  assert.equal(usesST({mode:'facet'},cid),false);
+  assert.equal(usesST({mode:'story'},cid),cid!=='profile');
+ }
  assert(code.includes('SideIdentity.parse(SideFacet.readPlanJSON(planText),facet.target,facet.relation)'));
 });
 

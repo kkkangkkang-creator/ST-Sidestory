@@ -62,7 +62,7 @@ function composeRows(){const names=[...characters.filter(c=>s.characterIds?.incl
  const currentPreset=stHost.currentPresetName?.()||'';
  const extra=[s.tone?.trim()?'분위기 지정':'',s.notes?.trim()?'추가 요구 있음':'',s.pcControl?'PC 행동 허용':'PC 행동 금지'].filter(Boolean).join(' · ');
  const row=(id,title,sub)=>`<button class="row line" ${id}><span class="row-title">${title}</span><span class="grow val-line">${E(sub)}</span>${icon('next')}</button>`;
- return `<div class="group">${s.mode==='speak'?switchRow('showInnerThoughts','속마음 함께 보기','답변마다 접어 둔 속마음을 함께 만들어요'):''}${row('id="open-references"','참고 자료',ref)}${usesSTConnection()&&s.mode!=='facet'?row('data-sheet="preset"','RP 프리셋',s.stPreset||currentPreset||'현재 프리셋 따르기'):''}${row('id="open-extra"','추가 조건',extra)}</div>`;}
+ return `<div class="group">${s.mode==='speak'?switchRow('showInnerThoughts','속마음 함께 보기','답변마다 접어 둔 속마음을 함께 만들어요'):''}${row('id="open-references"','참고 자료',ref)}${usesSTContext()?row('data-sheet="preset"','RP 프리셋',s.stPreset||currentPreset||'현재 프리셋 따르기'):''}${row('id="open-extra"','추가 조건',extra)}</div>`;}
 function scopeLabel(){return s.referenceMode==='summary'||s.scope==='0'?'본편 요약만':'본편 자동';}
 
 /* ---------- 스레드 */
@@ -179,7 +179,7 @@ function handleHistory(d){
 
 /* ---------- 참고 자료 */
 function referencesBody(){
- const continuing=mobilePane==='result'&&current&&current.mode!=='facet',summary=s.referenceMode==='summary'||s.scope==='0',native=usesSTConnection()&&s.mode!=='facet';
+ const continuing=mobilePane==='result'&&current&&current.mode!=='facet',summary=s.referenceMode==='summary'||s.scope==='0',native=usesSTContext();
  return `<div class="stack">${continuing?canonSelector():''}${continuing&&selectedCanon()==='only'?'':`<div><span class="label">본편 대화</span><div class="seg"><button data-reference-mode="both" aria-pressed="${!summary}">대화 + 요약</button><button data-reference-mode="summary" aria-pressed="${summary}">요약만</button></div>
  <p class="hint">${summary?'본편 메시지를 빼고 요약을 참고해요.':'최근 대화부터 컨텍스트에 맞춰 자동으로 채워요.'}</p></div>`}
  <div class="group"><button class="row" data-sheet="lore" data-sheet-from="references"><span class="grow">월드인포<small>${E(loreLabel())}</small></span>${icon('next')}</button>
@@ -189,22 +189,23 @@ function referencesBody(){
  <p class="hint">대화 범위와 추가 요약, 월드인포 선택은 이 채팅에 저장돼요.</p></div>`;
 }
 function loreBody(){
- const native=usesSTConnection()&&s.mode!=='facet',manual=manualLoreMode();
+ const native=usesSTContext(),manual=manualLoreMode();
  if(!s.loreIds.includes(referenceBook))referenceBook=s.loreIds[0]||'';
  const choice=(id,label,note,on)=>`<button data-lore-mode="${id}" class="row choice" aria-pressed="${on}"><span class="grow">${label}<small>${note}</small></span>${on?icon('check'):''}</button>`;
  const modes=`<div class="group">${native?choice('st','ST 설정 따르기','본편과 같은 방식으로 실리태번이 골라요.',!manual):''}
- ${choice('selected','선택한 항목 자동 활성화','체크한 항목 중 상시 항목과 키워드가 일치하는 항목을 넣어요.',manual&&s.loreKeywordScan)}
- ${choice('always','선택한 항목 항상 포함','키워드와 관계없이 체크한 항목을 모두 넣어요.',manual&&!s.loreKeywordScan)}</div>`;
+ ${choice('selected','선택한 항목 자동 활성화','파란불은 상시 포함하고 녹색불은 기본 키워드와 보조 조건이 맞을 때만 넣어요.',manual&&s.loreKeywordScan)}
+ ${choice('always','선택한 항목 항상 포함','녹색불도 키워드와 관계없이 모두 넣어요.',manual&&!s.loreKeywordScan)}</div>`;
  if(!manual)return modes+'<p class="hint">연결된 로어북과 활성화 조건은 본편 설정을 사용해요. 생성 후 프롬프트 내역에서 확인할 수 있어요.</p>';
- const count=id=>{const rows=loreEntryCache[id];if(!rows)return '…';const set=chosenIds(id);return rows.filter(e=>set.has(e.id)).length+'/'+rows.length;};
+ const excluded=new Set(stHost.remoteExcludedBooks());
+ const count=id=>{if(excluded.has(id))return 'Remote 꺼짐';const rows=loreEntryCache[id];if(!rows)return '…';const set=chosenIds(id);return rows.filter(e=>!e.remoteOff&&set.has(e.id)).length+'/'+rows.length;};
  return `<div class="stack">${modes}
  ${s.loreKeywordScan?`<label class="row"><span class="grow">키워드를 찾을 범위<small>이번 요청과 최근 본편 메시지 또는 앞 편 수예요. 0이면 요청만 검색해요.</small></span><input class="num" type="number" data-setting="loreScanDepth" aria-label="최근 메시지 또는 편 수" min="0" max="50" value="${E(s.loreScanDepth)}"></label>`:''}
  <div><b class="label">1. 로어북 선택 · ${s.loreIds.length}권</b>
  <div class="lore-entry-actions"><button id="linked-picks">ST 연결 목록으로 초기화</button><button id="clear-picks">모든 책 해제</button></div>
- ${pickList('loreIds',lorebooks.map(b=>[b.id,b.name]))}</div>
+ ${pickList('loreIds',lorebooks.map(b=>[b.id,b.name+(excluded.has(b.id)?' · Remote 꺼짐':'')]))}</div>
  ${s.loreIds.length?`<div><b class="label">2. 책별 엔트리 선택</b><p class="hint">책 이름을 눌러 항목을 바꿔요. 다른 책의 선택은 유지돼요.</p>
  <div class="chips scroll-x">${s.loreIds.map(id=>`<button class="chip" data-reference-book="${E(id)}" aria-pressed="${referenceBook===id}">${E(id)} · ${count(id)}</button>`).join('')}</div>
- <div data-key="book-${E(referenceBook)}">${loreEntriesView(referenceBook)}</div></div>
+ <div data-key="book-${E(referenceBook)}">${excluded.has(referenceBook)?'<p class="hint">이 채팅에서 Remote로 끈 책이에요. 항상 포함을 골라도 보내지 않아요. Remote에서 다시 켜면 기존 선택이 적용돼요.</p>':loreEntriesView(referenceBook)}</div></div>
  <button class="btn quiet wide" id="preview-lore">포함할 엔트리 미리보기</button><div id="lore-preview" aria-live="polite"></div>`:'<p class="hint">선택한 책이 없어서 월드인포를 보내지 않아요.</p>'}</div>`;
 }
 /* ---------- full-screen layers: source edit and the paragraph translation editor */
@@ -218,14 +219,14 @@ function translationLayer(){const d=translationDraft,total=d.plan.items.length,n
 function fitTranslationInput(el){if(!el)return;el.style.height='auto';el.style.height=Math.max(44,el.scrollHeight||44)+'px';}
 
 /* ---------- settings: a grouped home and one page per topic */
-const SETTINGS_PAGES={connections:'API 연결',generation:'상세도 · 토큰 한도',reasoning:'추론 블록 지우기',prompts:'형식별 프리셋',scope:'유저 입력 머리말',translation:'번역',reading:'읽기 설정',data:'백업 · 불러오기',requests:'프롬프트 내역',diagnostics:'상태 · 오류'};
+const SETTINGS_PAGES={connections:'API 연결',get generation(){return usesSTContext()?'아티클 요약':'토큰 한도 · 아티클 요약';},reasoning:'추론 블록 지우기',prompts:'형식별 프리셋',scope:'유저 입력 머리말',translation:'번역',reading:'읽기 설정',data:'백업 · 불러오기',requests:'프롬프트 내역',diagnostics:'상태 · 오류'};
 function settingsScreen(){if(settingsTab&&SETTINGS_PAGES[settingsTab])return settingsPage();
  const row=(key,title,sub,val='')=>`<button class="row" data-settings-tab="${key}"><span class="grow">${title}${sub?`<small>${E(sub)}</small>`:''}</span>${val?`<span class="val">${E(val)}</span>`:''}${icon('next')}</button>`;
  const conn=connections.find(c=>c.id===s.connectionId),blocks=s.reasoningBlocks.filter(b=>b.enabled).map(b=>b.name);
  const fonts={original:'원본',pretendard:'프리텐다드',system:'시스템',sans:'고딕',serif:'명조',mono:'고정폭'};
  const presets=Object.keys(C.MODES).filter(k=>k!=='facet').map(k=>{const p=s.instructionPresets.find(x=>x.mode===k&&x.id===s.activeInstructionPresetIds?.[k]);return p?`${kindLabel(k)} ${p.name}`:''}).filter(Boolean);
  return `<div class="screen settings">${bar(`<h1 class="bar-title big">설정</h1>${closeButton()}`)}<main class="scroll" data-ui-scroll="settings"><div class="settings-home">
-<p class="section-label">생성</p><div class="group">${row('connections','API 연결',conn?`${conn.name}`:'채팅 연결 / 기본 연결')}${row('generation','상세도 · 토큰 한도',`최대 출력 ${Number(s.maxTokens).toLocaleString()} · 참고 ${Number(s.contextBudget).toLocaleString()}`)}${switchRow('streaming','스트리밍으로 받기',stHost.streamingSupported?.()?'쓰는 대로 화면에 보여 주고, 중간에 끊기면 받은 데까지 남겨요':'현재 연결이 채팅 완성 API가 아니라 쓸 수 없어요')}${row('reasoning','추론 블록 지우기',blocks.length?blocks.join(' · '):'모두 꺼짐',String(blocks.length))}</div>
+<p class="section-label">생성</p><div class="group">${row('connections','API 연결',conn?`${conn.name}`:'채팅 연결 / 기본 연결')}${row('generation',SETTINGS_PAGES.generation,usesSTContext()?`편별 요약 ${s.recapTokens.toLocaleString()} · 줄거리 ${s.digestTokens.toLocaleString()} 토큰`:`최대 출력 ${Number(s.maxTokens).toLocaleString()} · 참고 ${Number(s.contextBudget).toLocaleString()}`)}${switchRow('streaming','스트리밍으로 받기',stHost.streamingSupported?.()?'쓰는 대로 화면에 보여 주고, 중간에 끊기면 받은 데까지 남겨요':'현재 연결이 채팅 완성 API가 아니라 쓸 수 없어요')}${row('reasoning','추론 블록 지우기',blocks.length?blocks.join(' · '):'모두 꺼짐',String(blocks.length))}</div>
 <p class="section-label">프롬프트</p><div class="group">${row('prompts','형식별 프리셋',presets.length?presets.join(' · '):'모두 내장 기본')}${row('scope','유저 입력 머리말',s.presetScope?.trim()?'요청 맨 앞에 붙는 안내':'비어 있음')}</div>
 <p class="section-label">읽기 · 화면</p><div class="group"><div class="row"><span class="grow">테마</span><div class="seg"><button data-theme-set="light" aria-pressed="${s.theme!=='dark'}">밝게</button><button data-theme-set="dark" aria-pressed="${s.theme==='dark'}">어둡게</button></div></div>${accentRow()}${row('reading','글꼴 · 크기 · 줄 간격','',`${fonts[s.viewerFont]||''} ${s.viewerSize}`)}${row('translation','번역',`${s.translationLanguage||'언어 미지정'} · ${s.activeTranslationPresetId===C.BUILTIN_TRANSLATION_ID?'내장 지침':(activeTranslationPreset()?.name||'')}`)}<button class="row" id="open-replacements"><span class="grow">정규식 치환<small>원문과 번역에 화면용으로 적용해요</small></span>${icon('next')}</button>${switchRow('readerNav','아티클 이동 버튼','긴 아티클을 읽을 때 맨 위·맨 아래 · 이전·다음 아티클로 옮겨요')}${s.readerNav?`<div class="row"><span class="grow">버튼 위치</span><div class="seg"><button data-reader-nav-side="left" aria-pressed="${s.readerNavSide==='left'}">왼쪽</button><button data-reader-nav-side="right" aria-pressed="${s.readerNavSide!=='left'}">오른쪽</button></div></div>`:''}</div>
 <p class="section-label">데이터</p><div class="group">${row('data','백업 · 불러오기',`보관된 아티클 ${records.length}개`)}${row('requests','프롬프트 내역','최근 전송한 요청 5개')}${row('diagnostics','상태 · 오류',error?'최근 오류 있음':'')}</div><p class="hint pad">Side Story ${E(C.VERSION)}</p></div></main></div>`;}

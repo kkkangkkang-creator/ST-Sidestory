@@ -92,16 +92,61 @@ function fullPrompt(record){return (record.messages||[]).map(m=>readableMessage(
 function finalPromptText(r){const rows=Array.isArray(r.finalPrompt)?r.finalPrompt:[];return rows.map((m,i)=>`[${i+1} · ${m.role||'?'}${m.name?' · '+m.name:''}]\n${typeof m.content==='string'?m.content:Array.isArray(m.content)?m.content.map(p=>p?.text||'['+(p?.type||'part')+']').join(''):''}`).join('\n\n────────────────────\n\n');}
 function historyReportText(h){if(!h)return '';return `${Number.isInteger(h.inputIndex)?'유저 입력 #'+(h.inputIndex+1)+' · ':''}${h.parts?.omitted?'요약 한도 초과로 '+h.parts.omitted+'편 생략 · ':''}본편 대화: ${h.before}개 → ${h.after}개${h.anchor==='applied'?' · 시리즈 기준점까지':h.anchor==='missing'?' · 시리즈 기준점 확인 불가':''}${h.appended?` · 이어서 이전 아티클 메시지 ${h.appended}개`:''}${h.checked?` · 프롬프트에서 확인 ${h.found}/${h.checked}개`:''}${h.parts?` · 이전 아티클 전문 ${h.parts.full}편${h.parts.summarized?` · 요약 ${h.parts.summarized}편`:''}`:''}`;}
 function extensionReportText(list){if(!Array.isArray(list)||!list.length)return '';return '확장 프롬프트: '+list.map(x=>`${x.label} ${x.forced?'직접 넣음':x.included?'✓':'✗ 빠짐'}`).join(' · ');}
-function finalPromptView(r){if(!r.useSillyTavernContext)return '';if(!Array.isArray(r.finalPrompt))return `<p class="hint">ST가 조립한 최종 프롬프트를 받지 못했어요. 텍스트 컴플리션 연결이거나 이전 버전에서 보낸 요청이에요.</p><div class="request-card-actions"><button data-copy-structure="${E(r.id)}">${smallIcon('copy')} 구조만 복사</button></div>`;const last=r.finalPrompt.at(-1);return `<details class="request-final"><summary>최종 전송 프롬프트 · 메시지 ${r.finalPrompt.length}개 · 마지막: ${E(last?.role||'?')}</summary>${r.historyReport?`<p class="hint">${E(historyReportText(r.historyReport))}</p>`:''}${r.extensionReport?.length?`<p class="hint">${E(extensionReportText(r.extensionReport))}</p>`:''}<div class="request-card-actions"><button data-copy-final="${E(r.id)}">${smallIcon('copy')} 최종 프롬프트 복사</button><button data-copy-structure="${E(r.id)}" title="본문 없이 역할·길이·태그 이름만 복사해요">${smallIcon('copy')} 구조만 복사</button></div><pre class="prompt-full">${E(finalPromptText(r))}</pre></details>`;}
+function finalPromptView(r){if(!r.useSillyTavernContext||r.status==='전송 중')return '';if(!Array.isArray(r.finalPrompt))return `<p class="hint">ST가 조립한 최종 프롬프트를 받지 못했어요. 텍스트 컴플리션 연결이거나 이전 버전에서 보낸 요청이에요.</p><div class="request-card-actions"><button data-copy-structure="${E(r.id)}">${smallIcon('copy')} 구조만 복사</button></div>`;const last=r.finalPrompt.at(-1);return `<details class="request-final"><summary>최종 전송 프롬프트 · 메시지 ${r.finalPrompt.length}개 · 마지막: ${E(last?.role||'?')}</summary>${r.historyReport?`<p class="hint">${E(historyReportText(r.historyReport))}</p>`:''}${r.extensionReport?.length?`<p class="hint">${E(extensionReportText(r.extensionReport))}</p>`:''}<div class="request-card-actions"><button data-copy-final="${E(r.id)}">${smallIcon('copy')} 최종 프롬프트 복사</button><button data-copy-structure="${E(r.id)}" title="본문 없이 역할·길이·태그 이름만 복사해요">${smallIcon('copy')} 구조만 복사</button></div><pre class="prompt-full">${E(finalPromptText(r))}</pre></details>`;}
 function requestDiagnostics(r){
  const d=r.diagnostics;if(!d)return '';
+ const presetLimit=r.connectionMeta?.presetMaxTokens;
+ const outputLimit=d.requestedMaxTokens??(r.useSillyTavernContext?'ST 프리셋'+(presetLimit?' · '+presetLimit.toLocaleString()+' 토큰':''):'미확인');
  const reason=d.finishReason||'원인 미확인 · 서버 종료 사유 미제공';
  const usage=d.usage&&Object.keys(d.usage).length?JSON.stringify(d.usage):'API 청구 사용량 미제공 (화면은 토크나이저 계산값 또는 추정값)';
- return '<details class="request-diagnostics"><summary>출력 진단</summary><pre>'+E('전송한 최대 출력: '+(d.requestedMaxTokens??'미확인')+'\n모델: '+(d.model||'미확인')+'\n추론 설정: '+(d.reasoningEffort??'연결 기본값 / 미지정')+'\n응답 수신 완료: '+(d.responseComplete?'예':'아니요')+'\n종료 사유: '+reason+'\n받은 문자 수: '+(d.receivedCharacters??0)+'\n사용량: '+usage+(d.htmlClosed===false?'\nHTML 닫힘 태그 없음 (비 HTML 응답은 해당 없음)':''))+'</pre></details>';
+ return '<details class="request-diagnostics"><summary>출력 진단</summary><pre>'+E('최대 출력: '+outputLimit+'\n모델: '+(d.model||'미확인')+'\n추론 설정: '+(d.reasoningEffort??'연결 기본값 / 미지정')+'\n응답 수신 완료: '+(d.responseComplete?'예':'아니요')+'\n종료 사유: '+reason+'\n받은 문자 수: '+(d.receivedCharacters??0)+'\n사용량: '+usage+(d.htmlClosed===false?'\nHTML 닫힘 태그 없음 (비 HTML 응답은 해당 없음)':''))+'</pre></details>';
 }
 function reportText(m){return Array.isArray(m?.content)?m.content.map(p=>p.text||'').join(''):String(m?.content||'');}
+function loreAuditDetails(audit){
+ return audit.books.map(b=>{
+  if(b.remoteOff)return `<div class="lore-audit"><b>${E(b.name)} · Remote에서 책 꺼짐 · 0개 포함</b></div>`;
+  const skipped=b.remoteSkipped?' · Remote에서 끈 '+b.remoteSkipped+'개 제외':'';
+  const items=b.reasons.map(r=>{
+   const reason=r.kind==='always'?'항상 포함':r.kind==='constant'?'파란불 · 상시':'녹색불 · 일치한 키워드 “'+r.key+'”';
+   return `<li>${E(r.name||'제목 없음')}<small>${E(reason)}</small></li>`;
+  }).join('');
+  return `<div class="lore-audit"><b>${E(b.name)} · 후보 ${b.selected}개 중 ${b.reasons.length}개 포함${skipped}</b>${items?`<ul>${items}</ul>`:''}</div>`;
+ }).join('');
+}
+function loreReport(r){
+ const audit=r.loreAudit;
+ if(!audit)return '';
+ const count=audit.books.reduce((n,b)=>n+b.reasons.length,0);
+ return `<details><summary>월드인포 · ${count}개 포함 · ${audit.always?'항상 포함':'키워드 자동'}</summary>${loreAuditDetails(audit)||'<p>선택한 책 없음</p>'}</details>`;
+}
+// Read the fitted reference envelope from the actual request, including
+// historical cache entries. Never rebuild it from today's cards or chat.
+function profileDelivery(r,block,tokens){
+ const messages=r.messages||[],user=messages.find(m=>m.role==='user');
+ const parsed=user&&referenceDialogue(reportText(user));
+ if(!parsed?.reference)return '';
+ const {reference:ref,tail}=parsed;
+ const section=(label,value,n='')=>{
+  const text=typeof value==='string'?value:value?.length?JSON.stringify(value,null,2):'';
+  return block(label,text?n+tokens(SideExtras.tokens(text)):'포함 안 함',text);
+ };
+ const books=(ref.world||[]).filter(b=>b.entries?.length);
+ const total=books.reduce((n,b)=>n+b.entries.length,0);
+ const article=tail.match(/<(?:story_so_far|previous_part|draft_to_revise)\b[\s\S]*?(?=\n\n<user_request>)/)?.[0]||'';
+ const task=tail.match(/<user_request>\n([\s\S]*?)\n<\/user_request>/)?.[1]||'';
+ const system=messages.filter(m=>m.role==='system').map(reportText).join('\n\n');
+ return `<p class="hint">별도 연결 프로필${r.connectionName?' · '+E(r.connectionName):''}<br>Side Story가 연결에 넘긴 요청이에요. 연결에서 추가한 RP 프리셋과 후처리 결과는 여기서 볼 수 없어요. 항목별 토큰은 글자 수 추정치예요.</p>
+ ${section('Side Story 지시문',system)}
+ ${section('캐릭터 카드',ref.characters)}${section('페르소나',ref.players)}
+ ${loreReport(r)}${section('월드인포 본문',books,total+'개 · ')}
+ ${section('본편 대화',ref.dialogue,ref.dialogue.length+'개 · ')}
+ ${section('본편 요약',[ref.summary,ref.providedSummary].filter(Boolean).join('\n\n'))}
+ ${section('이전 아티클 · 본문과 요약',article)}
+ ${section('유저 요청',task)}`;
+}
 function deliveryReport(r){
  if(!r?.recordId)return '';
+ const pending=r.status==='전송 중';
  const d=r.diagnostics||{},h=r.historyReport,rows=r.finalPrompt||[],meta=r.connectionMeta||{};
  const tokens=n=>Number.isFinite(n)?'약 '+n.toLocaleString()+' 토큰':'확인 불가';
  const block=(label,n,body)=>body?`<details><summary>${label} · ${E(n)}</summary><pre class="prompt-full">${E(body)}</pre></details>`:`<p class="hint">${label} · ${E(n)}</p>`;
@@ -112,19 +157,24 @@ function deliveryReport(r){
   return block(name,[info,amount].filter(Boolean).join(' · ')||'확인 불가',pieces.join('\n\n'));
  };
  const system=rows.filter(m=>m.role==='system').map(reportText).join('\n\n');
- return `<section class="delivery"><b>전송 내용 확인</b>
- <p class="hint">${r.useSillyTavernContext?'ST 조립 단계에서 확인한 내용이에요.':'연결에 넘긴 요청 기준이에요. 이후 추가된 자료는 확인할 수 없어요.'} 항목별 수치는 일치한 원문의 글자 수로 추정해요. 겹치는 내용이나 매크로 치환 때문에 합계와 다를 수 있어요.</p>
+ const profile=!r.useSillyTavernContext&&profileDelivery(r,block,tokens);
+ const native=!r.useSillyTavernContext?'':!r.finalPrompt?
+  `<p class="hint">${pending?'ST 조립 결과는 응답이 끝나면 표시돼요.':'ST에서 최종 메시지를 받지 못했어요.'}</p>${loreReport(r)}`:
+  `<p class="hint">ST 조립 단계에서 확인한 내용이에요. 항목별 수치는 일치한 원문의 글자 수로 추정해요. 겹치는 내용이나 매크로 치환 때문에 합계와 다를 수 있어요.</p>
  ${block('RP 프리셋', (meta.preset||'이름 확인 불가')+(system?' · 시스템 메시지 전체 ('+tokens(SideExtras.tokens(system))+', 다른 자료 포함)':''),system)}
  ${part('card','캐릭터 카드')}${part('persona','페르소나')}
- ${part('lore','월드인포',r.lore?r.lore.reduce((n,b)=>n+b.entries.length,0)+(r.autoLore?'개 활성화':'개 선택'):'')}
+ ${loreReport(r)}
+ ${part('lore',r.loreAudit?'월드인포 본문':'월드인포',r.lore?r.lore.reduce((n,b)=>n+b.entries.length,0)+(r.autoLore?'개 활성화':'개 포함'):'')}
  ${part('dialogue','본편 대화',h?'조립 전 '+h.after+'개':'')}
  ${part('summary','본편 요약',h?.canonMode==='only'?'제외':'')}
  ${part('article','아티클 전문',h?.parts?h.parts.full+'편':'')}
  ${part('recap','아티클 요약',h?.parts?h.parts.summarized+'편 · 생략 '+h.parts.omitted+'편':'')}
- ${part('input','유저 입력')}
- ${block('전체 입력',tokens(r.useSillyTavernContext?d.finalTokens:d.inputTokens),(r.finalPrompt||(!r.useSillyTavernContext?r.messages:[])||[]).map(m=>m.role+'\n'+reportText(m)).join('\n\n'))}
- ${block('출력',tokens(d.outputTokens),r.output)}
+ ${part('input','유저 입력')}`;
+ return `<section class="delivery"><b>전송 내용 확인</b>
+ ${profile||native||'<p class="hint">연결에 넘긴 요청을 전체 입력에서 확인할 수 있어요.</p>'}
+ ${block('전체 입력',r.useSillyTavernContext&&!r.finalPrompt&&pending?'조립 결과 대기 중':tokens(r.useSillyTavernContext?d.finalTokens:d.inputTokens),(r.finalPrompt||(!r.useSillyTavernContext?r.messages:[])||[]).map(m=>m.role+'\n'+reportText(m)).join('\n\n'))}
+ ${block('출력',pending?'생성 중':tokens(d.outputTokens),r.output)}
  <p class="hint">${E(d.tokenizer?.label||'추정')} · 청구량과 다를 수 있어요.</p></section>`;
 }
-function promptHistory(){return `<div class="page request-page"><div class="page-heading"><h1>프롬프트 내역</h1><div class="row"><button id="copy-request" title="전체 본문 복사" aria-label="전체 본문 복사">${smallIcon('copy')}</button><button id="clear-requests" title="캐시 삭제" aria-label="요청 캐시 삭제">${smallIcon('trash')}</button></div></div><p class="hint">요청은 기본으로 접혀 있어요. 펼치면 역할명·번호·ID 같은 구조 표기 없이 실제 본문만 보여 줍니다.</p>${requestCache.filter(r=>r.chatId===chatId).reverse().map(r=>`<details class="request-card"><summary class="request-card-heading"><b>${E(r.kind.startsWith('번역')?r.kind:({new:'생성',regenerate:'다시 생성',revise:'수정',continue:'이어쓰기'}[r.kind]||r.kind))}</b><span>${E(new Date(r.time).toLocaleString())} · ${E(r.status)}</span></summary><div class="request-card-body">${deliveryReport(r)}${requestDiagnostics(r)}${r.lore?`<details><summary>월드인포 · ${r.lore.reduce((n,b)=>n+b.entries.length,0)}개 ${r.autoLore?'ST 활성화':'직접 선택'}</summary>${r.lore.map(b=>`<p>${E(b.name)} · ${E(b.entries.join(', ')||'없음')}</p>`).join('')}</details>`:''}${r.useSillyTavernContext?'<p class="hint">현재 ST 프리셋에 Side Story 요청을 마지막 유저 메시지로 붙여 보낸 요청이에요. 아래 본문은 Side Story가 만든 요청이고, 실제 전송된 전체 프롬프트는 “최종 전송 프롬프트”에서 볼 수 있어요.</p>':''}${finalPromptView(r)}${r.error?`<p class="inline-error">${E(r.error)}</p>`:''}<div class="request-card-actions"><button data-copy-prompt="${E(r.id)}" title="본문 복사" aria-label="본문 복사">${smallIcon('copy')} 본문 복사</button></div><pre class="prompt-full">${E(fullPrompt(r))}</pre></div></details>`).join('')||'<p class="empty-small">아직 전송한 프롬프트가 없어요.</p>'}</div>`;}
+function promptHistory(){return `<div class="page request-page"><div class="page-heading"><h1>프롬프트 내역</h1><div class="row"><button id="copy-request" title="전체 본문 복사" aria-label="전체 본문 복사">${smallIcon('copy')}</button><button id="clear-requests" title="캐시 삭제" aria-label="요청 캐시 삭제">${smallIcon('trash')}</button></div></div><p class="hint">요청은 기본으로 접혀 있어요. 펼치면 역할명·번호·ID 같은 구조 표기 없이 실제 본문만 보여 줍니다.</p>${requestCache.filter(r=>r.chatId===chatId).reverse().map(r=>`<details class="request-card"><summary class="request-card-heading"><b>${E(r.kind.startsWith('번역')?r.kind:({new:'생성',regenerate:'다시 생성',revise:'수정',continue:'이어쓰기'}[r.kind]||r.kind))}</b><span>${E(new Date(r.time).toLocaleString())} · ${E(r.status)}</span></summary><div class="request-card-body">${deliveryReport(r)}${requestDiagnostics(r)}${r.lore&&!(r.loreAudit&&r.recordId)?`<details><summary>월드인포 · ${r.lore.reduce((n,b)=>n+b.entries.length,0)}개 ${r.autoLore?'ST 활성화':'요청에 포함'}</summary>${r.lore.map(b=>`<p>${E(b.name)} · ${E(b.entries.join(', ')||'없음')}</p>`).join('')}</details>`:''}${r.useSillyTavernContext?'<p class="hint">현재 ST 프리셋에 Side Story 요청을 마지막 유저 메시지로 붙여 보낸 요청이에요. 아래 본문은 Side Story가 만든 요청이고, 실제 전송된 전체 프롬프트는 “최종 전송 프롬프트”에서 볼 수 있어요.</p>':''}${finalPromptView(r)}${r.error?`<p class="inline-error">${E(r.error)}</p>`:''}<div class="request-card-actions"><button data-copy-prompt="${E(r.id)}" title="본문 복사" aria-label="본문 복사">${smallIcon('copy')} 본문 복사</button></div><pre class="prompt-full">${E(fullPrompt(r))}</pre></div></details>`).join('')||'<p class="empty-small">아직 전송한 프롬프트가 없어요.</p>'}</div>`;}
 

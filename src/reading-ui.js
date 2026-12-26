@@ -103,7 +103,6 @@ function rulesSettingsBlock(){const active=ownerOf(activeChat()),owners=[...new 
  return `<span class="label">캐릭터별 추가 규칙</span><div class="group">${owners.length?owners.map(o=>`<button class="row" data-tr-rules="${E(o)}"><span class="grow">${E(rulesOwnerLabel(o))}${o===active?' · 지금 채팅':''}<small>${E(rulesPreview(o))}</small></span>${smallIcon('next')}</button>`).join(''):'<p class="hint pad">채팅을 열면 그 캐릭터의 규칙을 적을 수 있어요.</p>'}</div><p class="hint">번역 지침 아래에 붙는 캐릭터별 메모예요. 아티클 화면의 더보기 → 번역 추가 규칙에서도 바로 고칠 수 있어요.</p>`;}
 
 /* ---------- summary-extension check: what memory extensions have registered with ST, and whether the last request carried it */
-function usesSTConnection(){return !s.connectionId||s.connectionId==='st-current';}
 function lastStoryRequest(){return [...requestCache].reverse().find(r=>r.chatId===chatId&&r.useSillyTavernContext&&!String(r.kind||'').startsWith('번역'))||null;}
 function memoryCheckSummary(){const live=(stHost.extensionPrompts?.()||[]).filter(p=>p.memory),last=lastStoryRequest()?.extensionReport?.filter(x=>x.memory)||[];
  if(!live.length&&!last.length)return '등록된 요약 확장 없음';const missing=last.filter(x=>!x.included).length;return `${[...new Set(live.map(p=>p.label.split(' · ')[0]))].join(' · ')||'요약 확장'}${last.length?missing?` · 마지막 생성 ${missing}개 빠짐`:' · 마지막 생성 모두 들어감':''}`;}

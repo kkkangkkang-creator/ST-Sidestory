@@ -1,12 +1,28 @@
 async function collectLore(options,chat,signal){
- const overrides=H.parseObject(H.parseObject(chat.metadata).entryStateOverrides);
- return Promise.all(options.loreIds.map(async lid=>{
-   const entries=await get('/lorebooks/'+encodeURIComponent(lid)+'/entries',signal);
-   return {name:lorebooks.find(l=>l.id===lid)?.name||lid,entries:entries
-    .filter(e=>options.loreEntries[lid]?options.loreEntries[lid].includes(e.id):(overrides[e.id]?.enabled??H.truth(e.enabled)))
-    .filter(e=>typeof options.loreScan!=='string'||C.loreActive(e,options.loreScan))
-    .map(e=>({name:e.comment||e.name||'',content:e.content}))};
-  }));
+ const metadata=H.parseObject(chat.metadata),overrides=H.parseObject(metadata.entryStateOverrides);
+ const excluded=new Set(metadata.remoteExcluded||[]);
+ const always=options.loreKeywordScan===false;
+ const scan=typeof options.loreScan==='string'?options.loreScan:'';
+ const books=await Promise.all(options.loreIds.map(async lid=>{
+  const selected=options.loreEntries[lid],name=lorebooks.find(l=>l.id===lid)?.name||lid;
+  if(excluded.has(lid))return {audit:{name,remoteOff:true,reasons:[]}};
+  const rows=await get('/lorebooks/'+encodeURIComponent(lid)+'/entries',signal);
+  const candidates=rows.filter(e=>selected?selected.includes(e.id):(overrides[e.id]?.enabled??H.truth(e.enabled)));
+  const entries=[],reasons=[];
+  let remoteSkipped=0;
+  for(const e of candidates){
+   if(e.remoteOff){remoteSkipped++;continue;}
+   const match=always?{kind:'always'}:C.loreMatch(e,scan);
+   if(!match)continue;
+   const title=e.comment||e.name||'';
+   entries.push({name:title,content:e.content});
+   reasons.push({name:title,...match});
+  }
+  return {book:{name,entries},audit:{name,selected:candidates.length,reasons,remoteSkipped}};
+ }));
+ // Audit data stays out of both the prompt and saved generation settings.
+ options.loreAudit={always,books:books.map(b=>b.audit)};
+ return books.map(b=>b.book).filter(Boolean);
 }
 /* Generation orchestration shared by every work mode. */
 function checkTask(target,signal){
@@ -37,7 +53,7 @@ async function collect(options,target,signal,{inspect=false,approvedFacetPlan=fa
  // Do not re-fetch cards, chat messages, personas or lore just to render an approved design.
  if(approvedFacetPlan){checkTask(target,signal);return {cid,chat,counter};}
  // ST assembles its own context. Avoid loading/tokenizing an unused second copy.
- if(cid==='st-current'&&!inspect&&options.mode!=='facet'){
+ if(!inspect&&usesSTContext(options,cid)){
   const lore=options.loreMode==='selected'?await collectLore(options,chat,signal):null;
   checkTask(target,signal);return {cid,chat,counter,lore};
  }
@@ -78,6 +94,11 @@ async function collectFacetOriginalProfiles(options,chat,signal){
    throw new Error((kind==='user'?'페르소나':'캐릭터')+' 원본 시트가 비어 있어요. 원본 기반 재구성을 위해 시트를 확인해 주세요.');
   return profile;
  }));
+}
+
+// The default chat connection resolves to st-current. AU builds its own request even there.
+function usesSTContext(options=s,cid=options.connectionId){
+ return (!cid||cid==='st-current')&&options.mode!=='facet';
 }
 
 async function collectFacetRelationshipEvidence(options,chat,target,signal,counter){
@@ -191,7 +212,7 @@ async function generate(action='new',quick=null,job=null){
   if(frozen&&!missing)options.historyCutoff=cut;
  }
  // Directly chosen lore: constant entries always, keyword entries only when the request or the last few messages mention them.
- const manualLore=options.loreMode==='selected'||(options.connectionId&&options.connectionId!=='st-current')||options.mode==='facet';
+ const manualLore=options.loreMode==='selected'||!usesSTContext(options);
  if(manualLore)options.loreScan=C.scanText(options,task,SillyTavern.getContext().chat||[],priorChain);
  busy=true;busyTask='generation';if(!job){editing=false;page='create';mobilePane='result';}
  controller=new AbortController();const signal=controller.signal;runId=H.uuid();let partial='';
@@ -229,8 +250,8 @@ async function generate(action='new',quick=null,job=null){
    if(selected!=='user'&&!(refs.characters||[]).length)throw new Error('AU 대상으로 사용할 캐릭터 카드가 없어요. 현재 채팅에서 캐릭터를 확인해 주세요.');
    if(selected!=='character'&&!(refs.players||[]).length)throw new Error('AU 대상으로 사용할 유저 페르소나가 없어요. 현재 채팅에서 페르소나를 선택해 주세요.');
   }
-  const useSTContext=bundle.cid==='st-current'&&options.mode!=='facet',prior=regular?priorChain:action==='regenerate'?null:previous;
-  let fitted,messages,native;
+  const useSTContext=usesSTContext(options,bundle.cid),prior=regular?priorChain:action==='regenerate'?null:previous;
+  let messages,native;
   if(options.mode==='facet'){
    const facet=SideFacet.clean(options.facet);
    const previousPlan=previous?.mode==='facet'&&previous.facetPlan?previous.facetPlan:null;
@@ -270,20 +291,23 @@ async function generate(action='new',quick=null,job=null){
    const relationshipEvidence=await collectFacetRelationshipEvidence(options,bundle.chat,target,signal,bundle.counter);
    checkTask(target,signal);
    const writeRows=SideFacet.writeMessages(options,plan,task,prior,action,sourceProfiles,relationshipEvidence);
-   fitted=await fitTokenBudget(writeRows,options.inputMaxTokens,bundle.counter);
+   const fitted=await fitTokenBudget(writeRows,options.inputMaxTokens,bundle.counter);
    if(fitted.tokens>options.inputMaxTokens)throw new Error('승인한 정보와 이전 결과가 입력 한도를 넘어요. 입력 한도를 높이거나 이전 내용을 줄여 주세요.');
    record.inputTokens=planningInput+fitted.tokens;
+   messages=fitted.messages;
+  }else if(useSTContext){
+   // ST fits the complete history with the active preset. These rows are only the new input.
+   native=C.nativeTurns(options,task,prior,baseAction,{regen:action==='regenerate'});
+   messages=[{role:'user',content:native.final},...C.auxiliaryTurns(options,options.mode)];
   }else{
-   const extra={regen:action==='regenerate'};
-   if(useSTContext)native=C.nativeTurns(options,task,prior,baseAction,extra);
-   const taskMessages=useSTContext?[{role:'user',content:native.final}]:C.messages(options,bundle.ctx,task,prior,baseAction,extra);
+   const taskMessages=C.messages(options,bundle.ctx,task,prior,baseAction,{regen:action==='regenerate'});
    taskMessages.push(...C.auxiliaryTurns(options,options.mode));
-   fitted=await fitTokenBudget(taskMessages,options.inputMaxTokens,bundle.counter);
+   const fitted=await fitTokenBudget(taskMessages,options.inputMaxTokens,bundle.counter);
    if(fitted.dropped)bundle.ctx.warnings.push('전체 입력 한도에 맞춰 오래된 참고 대화 '+fitted.dropped.toLocaleString()+'개를 추가로 제외했어요.');
    if(fitted.tokens>options.inputMaxTokens)throw new Error('과거 대화를 제외해도 전체 입력이 한도를 넘어요. 입력 한도를 높이거나 고정 자료를 줄여 주세요.');
-   record.inputTokens=useSTContext?undefined:fitted.tokens;
+   record.inputTokens=fitted.tokens;
+   messages=fitted.messages;
   }
-  messages=fitted.messages;
   if(!job&&options.mode!=='facet')say(useSTContext?(options.loreMode==='selected'?'실리태번 현재 프롬프트 · 직접 선택한 로어북 엔트리 사용':'실리태번 현재 프롬프트 · 캐릭터/월드인포/채팅 컨텍스트 사용'):describe(bundle.ctx));
   record.tokenizer=bundle.counter.info();checkTask(target,signal);
   const conv=native;
@@ -302,7 +326,7 @@ async function generate(action='new',quick=null,job=null){
   let historyReport=null;
   const payload={connectionId:bundle.cid,messages,parameters:useSTContext?{}:{maxTokens:options.maxTokens},
    runId,useSillyTavernContext:useSTContext,selectedLoreOnly:useSTContext&&options.loreMode==='selected',
-   lore:bundle.lore,history,auxiliaryTurns:regular?C.auxiliaryTurns(options,options.mode):[],
+   lore:bundle.lore,loreAudit:options.loreAudit,history,auxiliaryTurns:regular?C.auxiliaryTurns(options,options.mode):[],
    forceExtensions:useSTContext?[...(options.forceExtensions||[])]:undefined,presetName:useSTContext?options.stPreset||'':undefined,
    recordId:record.id,
    onHistory:(r,memories)=>{historyReport=r;if(regular&&!previous&&memories){
