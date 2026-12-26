@@ -211,6 +211,15 @@ async function generate(action='new',quick=null){
   const bundle=await collect(options,target,signal,{approvedFacetPlan:useApprovedFacetPlan});
   checkTask(target,signal);record.chatName=bundle.chat.name||'';
   if(regular){
+   record.seriesNote=previous?.seriesNote||null;
+   if(previous&&!previous.seriesId&&action!=='continue')record.branchNote=previous.branchNote||null;
+   const note=SideSeries.notes(records,previous);
+   if(note){
+    const ctx=SillyTavern.getContext();
+    const text=C.expandNames(note,{char:ctx.name2,user:ctx.name1});
+    // Only the request uses the live note. Never freeze it in reusable settings.
+    options.notes=[options.notes,text].filter(Boolean).join('\n\n');
+   }
    record.origin=origin||C.cleanOrigin({summary:bundle.chat.metadata?.summary,manual:options.manualSummary});
    if(bundle.cid==='st-current')record.settings.stPreset=options.stPreset||stHost.currentPresetName?.()||'';
   }

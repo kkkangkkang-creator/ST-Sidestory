@@ -1,4 +1,16 @@
 const SideSeries=(()=>{
+ function branchNote(rows,r,skipSelf=false){
+  if(!r)return null;
+  const byId=new Map(rows.map(x=>[x.id,x])),seen=new Set();
+  for(let x=skipSelf?byId.get(r.parentId):r;x&&!seen.has(x.id)&&x.seriesId===r.seriesId&&x.chatId===r.chatId;x=byId.get(x.parentId)){
+   if(x.branchNote)return x;
+   seen.add(x.id);
+  }
+  return null;
+ }
+ function notes(rows,r){
+  return [r?.seriesNote,branchNote(rows,r)?.branchNote].filter(n=>n?.enabled&&n.text).map(n=>n.text).join('\n\n');
+ }
  function groups(rows){const map=new Map();for(const r of rows){const key=r.seriesId?'series:'+r.seriesId:'record:'+r.id;if(!map.has(key))map.set(key,[]);map.get(key).push(r);}return [...map.values()];}
  function ordered(rows){const ids=new Set(rows.map(r=>r.id)),children=new Map(),seen=new Set(),out=[];for(const r of [...rows].sort((a,b)=>a.createdAt-b.createdAt)){const key=ids.has(r.parentId)?r.parentId:null;if(!children.has(key))children.set(key,[]);children.get(key).push(r);}function walk(r,depth){if(seen.has(r.id))return;seen.add(r.id);out.push({record:r,depth});for(const child of children.get(r.id)||[])walk(child,depth+1);}for(const r of children.get(null)||[])walk(r,0);for(const r of rows)walk(r,0);return out;}
  /** Survivors of a delete, re-linked so a series stays one line: a deleted part's oldest surviving version takes its place,
@@ -8,15 +20,20 @@ const SideSeries=(()=>{
   const gone=new Set(ids),REPL=new Set(['revise','regenerate','edit']),byId=new Map(rows.map(r=>[r.id,{...r}])),stand=new Map(),changed=new Set();
   for(const x of rows.filter(r=>gone.has(r.id)&&!REPL.has(r.action)).sort((a,b)=>a.createdAt-b.createdAt)){
    const v=[...byId.values()].filter(r=>!gone.has(r.id)&&r.parentId===x.id&&REPL.has(r.action)).sort((a,b)=>a.createdAt-b.createdAt)[0];
-   if(!v)continue;v.action=x.action;v.baseAction=x.baseAction;v.parentId=x.parentId||null;if(!v.anchor&&x.anchor)v.anchor=x.anchor;if(!v.canon&&x.canon)v.canon=x.canon;stand.set(x.id,v.id);changed.add(v.id);
+   if(!v)continue;if(!v.branchNote&&x.branchNote)v.branchNote=x.branchNote;v.action=x.action;v.baseAction=x.baseAction;v.parentId=x.parentId||null;if(!v.anchor&&x.anchor)v.anchor=x.anchor;if(!v.canon&&x.canon)v.canon=x.canon;stand.set(x.id,v.id);changed.add(v.id);
   }
   const resolve=id=>{for(let g=0;g<500&&id&&gone.has(id);g++)id=stand.get(id)??byId.get(id)?.parentId??null;return id||null;};
-  for(const r of byId.values()){if(gone.has(r.id))continue;const p=resolve(r.parentId);if(p!==(r.parentId||null)){r.parentId=p;changed.add(r.id);}}
+  for(const r of byId.values()){if(gone.has(r.id))continue;const p=resolve(r.parentId);
+   if(gone.has(r.parentId)&&!r.branchNote){
+    const prev=branchNote(rows,r,true);
+    if(prev&&gone.has(prev.id)){r.branchNote=prev.branchNote;changed.add(r.id);}
+   }
+   if(p!==(r.parentId||null)){r.parentId=p;changed.add(r.id);}}
   const members=new Map();for(const r of byId.values())if(!gone.has(r.id)&&r.seriesId)members.set(r.seriesId,[...(members.get(r.seriesId)||[]),r]);
   for(const rest of members.values())if(rest.length===1&&[...gone].some(id=>rows.find(x=>x.id===id)?.seriesId===rest[0].seriesId)){rest[0].seriesId=null;rest[0].seriesTitle=null;changed.add(rest[0].id);}
   return [...changed].map(id=>byId.get(id));
  }
- return {groups,ordered,relink};
+ return {groups,ordered,relink,branchNote,notes};
 })();
 let seriesSelection=null,continuationMode=null,continuationKnobs=null,pngIncludeInner=false,rewriteMode='revise',rewriteNote='';
 function seriesMembers(record){return record?.seriesId?records.filter(r=>r.seriesId===record.seriesId):[];}
@@ -104,3 +121,27 @@ function synopsisBox(){const root=seriesRoot(current),d=root?.seriesDigest;
  return `<details class="synopsis"><summary>지금까지의 줄거리 · 1~${d.covers.length}편</summary><textarea id="digest-text" rows="10" maxlength="40000">${E(d.text)}</textarea><div class="row"><button id="digest-save" class="btn small quiet">고친 내용 저장</button><button id="digest-clear" class="btn small quiet">지우고 다음에 새로 만들기</button></div></details>`;}
 async function saveDigest(clear=false){const root=seriesRoot(current);if(!root?.seriesDigest)return;const base=records.find(r=>r.id===root.id)||root,next=clear?{...base,seriesDigest:undefined}:{...base,seriesDigest:{...base.seriesDigest,text:String($('digest-text')?.value||'').trim().slice(0,40000)}};
  if(!clear&&!next.seriesDigest.text)return;await save(next);if(current?.id===next.id)current=next;render();say(clear?'줄거리를 지웠어요. 다음 이어쓰기 때 새로 만들어요.':'줄거리를 저장했어요.');}
+
+// A branch note is attached to the article where it was set. Only descendants
+// of that exact version can inherit it, including rewrites of that version.
+function noteEditor(){
+ const r=current,branch=SideSeries.branchNote(records,r,true),source=branch?.branchNote;
+ const editor=(key,label,note,hint)=>`<section class="stack">
+  <label class="row switch"><span class="grow">${label}<small>${E(hint)}</small></span>
+  <input type="checkbox" class="toggle" id="note-${key}-enabled" ${note?.enabled===false?'':'checked'} aria-label="${label} 사용"></label>
+  <textarea id="note-${key}" rows="4" aria-label="${label}" placeholder="계속 유지할 설정이나 전개 방향을 적어 주세요.">${E(note?.text||'')}</textarea></section>`;
+ return ['시리즈 작가 노트',`<div class="stack">
+  ${editor('series','시리즈 전체',r.seriesNote,'이 시리즈의 모든 갈래에 공통으로 적용해요.')}
+  ${editor('branch','이 아티클부터',r.branchNote,'이 버전과 여기서 이어지는 갈래에만 더해요.')}
+  ${source?`<details><summary>앞에서 이어받은 갈래 노트 · ${source.enabled?'사용 중':'꺼짐'}</summary><p class="note-source">${E(source.text)}</p></details><p class="hint">이곳에 적으면 앞의 갈래 노트를 대신해요. 비우고 켜면 다시 이어받고, 끄면 이곳부터 제외해요.</p>`:''}
+  <p class="hint">이어쓰기와 다시 쓰기에 적용해요. 본편 채팅이나 다른 시리즈에는 들어가지 않아요.</p></div>`,
+  `<button class="btn primary wide" data-note-save="1" ${busy?'disabled':''}>저장</button>`];
+}
+async function saveNotes(){
+ if(!current||busy||sheet!=='notes')return;
+ const r=current,read=key=>C.cleanNote({text:$('note-'+key).value,enabled:$('note-'+key+'-enabled').checked});
+ const seriesNote=read('series'),branchNote=read('branch');
+ const rows=r.seriesId?seriesMembers(r):[r];
+ await saveMany(rows.map(row=>({...row,seriesNote,...(row.id===r.id?{branchNote}:{})})));
+ if(current?.id===r.id){sheet=sheetBack='';render();say('작가 노트를 저장했어요.');}
+}

@@ -36,3 +36,12 @@ test('PNG choice hides or expands inner thoughts during capture and restores the
  await make(false,false)();assert.equal(inner.open,false);assert.equal(inner.getAttribute('style'),null);
  await assert.rejects(make(true,true)(),/capture failed/);assert.equal(inner.open,false);assert.equal(inner.getAttribute('style'),null);assert.equal(document.getElementById('save-image').disabled,false);
 });
+test('author notes follow a branch, can be muted and survive backup and relinking',()=>{
+ const row=(id,parentId,note)=>({id,parentId,title:'t',mode:'story',content:'body',chatId:'chat',seriesId:'s',action:parentId?'continue':'new',seriesNote:{enabled:true,text:'shared'},branchNote:note});
+ const root=row('a'),b=row('b','a',{enabled:true,text:'B'}),c=row('c','a'),d=row('d','b'),e=row('e','d',{enabled:false,text:''}),v={...row('v','b'),action:'regenerate'};
+ const rows=C.backup({kind:'st-sidestory-backup',version:2,records:[root,b,c,d,e,v]});
+ assert.equal(series.notes(rows,c),'shared');assert.equal(series.notes(rows,d),'shared\n\nB');
+ assert.equal(series.notes(rows,v),'shared\n\nB');assert.equal(series.notes(rows,e),'shared');
+ assert.equal(series.notes(rows,{...d,branchNote:{enabled:true,text:'override'}}),'shared\n\noverride');
+ const changed=series.relink(rows,['b']);assert.equal(changed.find(x=>x.id==='d').branchNote.text,'B');
+});
