@@ -6,10 +6,12 @@ function referenceDialogue(content){
    .map(m=>content.indexOf(m,marker.length)).filter(i=>i>=0);
   const end=ends.length?Math.min(...ends):content.length;
   try{
-   const reference=JSON.parse(content.slice(marker.length,end));
+   const raw=content.slice(marker.length,end),reference=JSON.parse(raw);
+   // AU extraction uses compact JSON. Keep its original layout when trimming dialogue.
+   const indent=raw.startsWith('{\n')?2:0;
    if(Array.isArray(reference.dialogue))return {
     reference,tail:content.slice(end),rows:reference.dialogue,
-    make:n=>marker+JSON.stringify({...reference,dialogue:reference.dialogue.slice(n)},null,2)+content.slice(end)
+    make:n=>marker+JSON.stringify({...reference,dialogue:reference.dialogue.slice(n)},null,indent)+content.slice(end)
    };
   }catch{}
   return null;

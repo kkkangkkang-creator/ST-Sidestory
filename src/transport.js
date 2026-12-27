@@ -11,27 +11,22 @@ const HostCore=(()=>{
     const d=parseObject(row?.data,parseObject(row)); const ext=parseObject(d.extensions);
     return {name:d.name||row?.name||'이름 없음',description:d.description||'',personality:d.personality||'',scenario:d.scenario||'',backstory:d.backstory||ext.backstory||'',appearance:d.appearance||ext.appearance||'',exampleDialogue:d.mes_example||d.exampleDialogue||''};
   }
-  async function context({chat,cards=[],personas=[],messages=[],lore=[]}, s, counter) {
+  async function context({chat,cards=[],personas=[],messages=[],lore=[]}, s) {
     const meta=parseObject(chat.metadata), warnings=[];
     let eligible=messages.filter(m=>!truth(parseObject(m.extra).hiddenFromAI)&&!truth(parseObject(m.extra).hiddenFromUser)&&m.role!=='system');
     let boundary=-1; eligible.forEach((m,i)=>{if(truth(parseObject(m.extra).isConversationStart))boundary=i;});
     if(boundary>=0) eligible=eligible.slice(boundary);
     // Series parts stay on the canon point their series started from.
     if(Number.isInteger(s.historyCutoff)&&s.historyCutoff>=0)eligible=eligible.filter(m=>!/^\d+$/.test(String(m.id))||Number(m.id)<=s.historyCutoff);
-    const total=eligible.length;if(s.referenceMode==='summary'||s.historyExclude)eligible=[];
+    if(s.referenceMode==='summary'||s.historyExclude)eligible=[];
     if(s.scope!=='all'){const n=Math.max(0,Number(s.scope)||0);eligible=n?eligible.slice(-n):[];}
     const names=Object.fromEntries(cards.map(c=>[c.id,character(c).name]));
     const base={characters:cards.map(character),players:personas.map(character),summary:s.includeSummary?(meta.summary||''):'',providedSummary:s.manualSummary||'',world:lore,notes:s.notes||''};
-    const baseText=JSON.stringify(base),baseTokens=await counter.text(baseText);
-    const mapped=eligible.map(m=>({id:m.id,speaker:m.role==='user'?'PC':(names[m.characterId]||m.role),text:String(m.content||'')}));
-    const encode=n=>JSON.stringify({...base,dialogue:mapped.slice(n).map(({id,...rest})=>rest)});
-    let lo=0,hi=mapped.length,best=mapped.length;
-    while(lo<=hi){const mid=Math.floor((lo+hi)/2),count=await counter.text(encode(mid));if(count<=s.contextBudget){best=mid;hi=mid-1;}else lo=mid+1;}
-    const selected=mapped.slice(best),used=await counter.text(encode(best))-baseTokens;
-    if(best)warnings.push('참고 토큰 한도에 맞춰 오래된 대화를 제외했어요.');
-    if(baseTokens>s.contextBudget)warnings.push('고정 참고 자료가 참고 한도를 넘어요. 대화는 제외했어요.');
-    if(!selected.length&&!base.summary&&!base.providedSummary)warnings.push('참고할 대화·요약이 없어요. 제공된 설정만 사용해요.');if(s.referenceMode==='summary'&&!base.summary&&!base.providedSummary)throw new Error('요약 중심으로 생성하려면 직접 요약을 넣거나 저장된 채팅 요약을 포함해 주세요.');
-    return {text:JSON.stringify({...base,dialogue:selected.map(({id,...rest})=>rest)}),stats:{messages:selected.length,available:total,tokens:baseTokens+used,first:selected[0]?.id,last:selected.at(-1)?.id,summary:!!base.summary,manualSummary:SideExtras.tokens(base.providedSummary),lore:lore.length},warnings};
+    // Apply the token limit once the full request includes its instructions and articles.
+    const dialogue=eligible.map(m=>({speaker:m.role==='user'?'PC':(names[m.characterId]||m.role),text:String(m.content||'')}));
+    if(!dialogue.length&&!base.summary&&!base.providedSummary)warnings.push('참고할 대화·요약이 없어요. 제공된 설정만 사용해요.');
+    if(s.referenceMode==='summary'&&!base.summary&&!base.providedSummary)throw new Error('요약 중심으로 생성하려면 직접 요약을 넣거나 저장된 채팅 요약을 포함해 주세요.');
+    return {text:JSON.stringify({...base,dialogue}),stats:{messages:dialogue.length,lore:lore.length},warnings};
   }
 
   function markdown(text) {
