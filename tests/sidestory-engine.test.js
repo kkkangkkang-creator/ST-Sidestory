@@ -63,10 +63,9 @@ test('recap is split off generated text; message count accepts free numbers',()=
 });
 
 test('raw-path context honors a series cutoff, exclusion and a zero count',async()=>{
- const counter={text:async v=>String(v).length};
  const messages=[0,1,2,3,4].map(i=>({id:String(i),role:i%2?'user':'A',content:'M'+i,extra:{}}));
  const base={chat:{metadata:{}},cards:[],personas:[],messages,lore:[]};
- const run=async extra=>JSON.parse((await H.context(base,{...C.settings({}),contextBudget:100000,...extra},counter)).text).dialogue.map(d=>d.text);
+ const run=async extra=>JSON.parse((await H.context(base,{...C.settings({}),...extra})).text).dialogue.map(d=>d.text);
  assert.deepEqual(await run({}),['M0','M1','M2','M3','M4']);
  assert.deepEqual(await run({historyCutoff:2}),['M0','M1','M2']);
  assert.deepEqual(await run({historyCutoff:2,scope:'2'}),['M1','M2']);
@@ -219,4 +218,19 @@ test('ST prompt: the context is widened by the extra reply length only while gen
  assert.equal(during,89000);assert.equal(c.chatCompletionSettings.openai_max_context,64000);
  assert.equal(info.meta.contextWidened,25000);assert.equal(info.meta.contextSize,64000);
  host.cleanup();
+});
+
+test('old reference caps are ignored and AU extraction keeps compact JSON when fitting dialogue',async()=>{
+ const settings=C.settings({mode:'facet',contextBudget:1000,inputMaxTokens:64000,recapTokens:2700,digestTokens:400});
+ assert.equal('contextBudget' in settings,false);
+ assert.deepEqual([settings.inputMaxTokens,settings.recapTokens,settings.digestTokens],[64000,2700,400]);
+ const facet=new Function(read('facet.js')+';return SideFacet;')();
+ const fit=new Function(read('token-budget.js')+';return fitTokenBudget;')();
+ const counter={messages:async rows=>rows.reduce((n,m)=>n+m.content.length,0)};
+ const old={role:'A',content:'remove'.repeat(500)},latest={role:'A',content:'retain'.repeat(500)};
+ const build=async messages=>facet.planMessages(settings,await H.context({chat:{metadata:{summary:'summary'}},messages},settings),'');
+ const original=await build([old,latest]),expected=await build([latest]);
+ const fitted=await fit(original,await counter.messages(expected),counter);
+ assert.equal(fitted.dropped,1);
+ assert.deepEqual(fitted.messages,expected);
 });

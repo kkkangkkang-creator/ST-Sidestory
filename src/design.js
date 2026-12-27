@@ -4,9 +4,8 @@ function currentCardView(){return characters.map(c=>`<span class="st-current-car
 function settingsSection(title,body,note=''){return `<section class="settings-block">${title?`<h2 class="label">${title}</h2>`:''}${note?`<p class="hint">${note}</p>`:''}<div class="stack">${body}</div></section>`;}
 function tokenFields(){
  if(usesSTContext())return '<p class="hint">컨텍스트와 최대 출력은 실리태번 RP 프리셋을 따라요.</p>';
- const source=s.mode==='facet'?'다면은 현재 실리태번 연결에서도 Side Story가 직접 요청을 만들어요.':'별도 연결에서는 Side Story가 참고 자료와 요청을 합쳐요.';
- return `<span class="label">토큰 한도</span><p class="hint">${source}</p>
- ${field('참고 자료 한도 · 토큰',`<input data-setting="contextBudget" type="number" min="1000" max="1000000" value="${s.contextBudget}">`)}
+ const source=s.mode==='facet'?'다면은 현재 실리태번 연결에서도 Side Story가 직접 요청을 만들어요.':'별도 연결은 본편 대화와 아티클, 지시문을 합쳐요.';
+ return `<span class="label">토큰 한도</span><p class="hint">${source} 전체 입력 한도를 넘으면 오래된 본편 대화부터 빼요.</p>
  ${field('전체 입력 최대 · 추정 토큰',`<input data-setting="inputMaxTokens" type="number" min="1000" max="1000000" value="${s.inputMaxTokens}">`)}
  ${field('최대 출력 · 토큰',`<input data-setting="maxTokens" type="number" min="512" max="200000" value="${s.maxTokens}">`)}`;
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {parseHTML,DOMParser} from '../test-runtime/linkedom.mjs';
 import {createSTHost} from '../src/st-host.js';
-async function openWorkspace(profile,settings={},remote=null){
+async function openWorkspace(profile,settings={},remote=null,history=null){
  const group=false;
  const {window,document}=parseHTML('<html><body><div id="extensionsMenu"></div></body></html>');
  window.innerWidth=390;window.innerHeight=800;window.matchMedia=()=>({matches:false});
@@ -14,6 +14,7 @@ async function openWorkspace(profile,settings={},remote=null){
  globalThis.indexedDB={open(){const r={};setTimeout(()=>{r.result=db;r.onsuccess?.();},0);return r;}};
  const events=new Map();
  const c={chatId:'current',characterId:0,groupId:group?7:null,groups:[{id:7,members:['a.png']}],characters:[{avatar:'a.png',name:'A',data:{name:'동명',description:'CARD_SENTINEL',extensions:{world:'Book'}}},{avatar:'b.png',name:'동명',data:{name:'동명',description:'OTHER_CARD_SENTINEL'}}],chat:[{name:'A',mes:'DIALOGUE_SENTINEL',is_user:false}],chatMetadata:{},powerUserSettings:{personas:{'u.png':'U'},persona_descriptions:{'u.png':{description:'PERSONA_SENTINEL'}}},name1:'U',mainApi:'openai',extensionSettings:{st_sidestory:{mode:'story'}},saveSettingsDebounced(){},generateQuietPrompt:async()=>{const rows=[];await globalThis.sideStoryGenerateInterceptor(rows,100,()=>{},'quiet');return 'OK'}, eventTypes:{CHAT_CHANGED:'chat',CHAT_RENAMED:'rename',WORLDINFO_ENTRIES_LOADED:'lore'},getTokenCountAsync:async text=>{return Math.ceil(text.length/3);},getTokenizerModel:()=> 'test-model',eventSource:{on(k,f){events.set(k,f);},removeListener(k){events.delete(k);}}};
+ if(history)c.chat=history.map(mes=>({name:"A",mes,is_user:false}));
  globalThis.SillyTavern={getContext:()=>c};
  const entries=[
   {constant:true}, {key:['harbor']}, {key:['{{unused}}']}, {key:[]},
@@ -93,7 +94,9 @@ for(const profile of [false,true])test('input cap and token controls follow the 
   if(!local)assert.doesNotMatch(row.textContent,/최대 출력|참고/);
   click('[data-settings-tab=generation]');
   assert.equal($('.settings.sub .bar-title').textContent,title);
-  for(const [key,value] of Object.entries({inputMaxTokens:1000,maxTokens:777,contextBudget:1200,recapTokens:2300,digestTokens:410})){
+  assert.equal($('[data-setting=contextBudget]'),null);
+  assert.doesNotMatch($('.settings.sub').textContent,/참고 자료 한도/);
+  for(const [key,value] of Object.entries({inputMaxTokens:1000,maxTokens:777,recapTokens:2300,digestTokens:410})){
    const input=$('[data-setting="'+key+'"]');
    if(local||['recapTokens','digestTokens'].includes(key))assert.equal(input?.value,String(value),key);
    else assert(!input,key);
@@ -162,4 +165,24 @@ for(const profile of [false,true])test('Remote mute beats a linked constant book
  click('[data-sheet=more]');click('[data-sheet=delivery]');
  assert.match($('.delivery').textContent,muted);
  assert.deepEqual(room,snapshot);
+});
+
+for(const limit of [64000,16000])test('profile trims only at the complete input limit of '+limit,async t=>{
+ // The fixture tokenizer counts three characters per token. These two turns alone exceed 24k.
+ const oldest='OLD_FIRST_'+'x'.repeat(54000),recent='KEEP_LAST_'+'y'.repeat(24000);
+ const workspace=await openWorkspace(true,{contextBudget:1000,inputMaxTokens:limit,scope:'all'},null,[oldest,recent]);
+ const {window,h,$,click,wait,finish,records,idle}=workspace;
+ t.after(()=>h.cleanup());
+ $('#request').value='KEEP_REQUEST';$('#request').dispatchEvent(new window.Event('input',{bubbles:true}));
+ click('#generate');await wait(()=>workspace.sent);
+ const body=workspace.sent.find(r=>r.role==='user').content;
+ assert.equal(body.includes(oldest),limit===64000);
+ for(const part of [recent,'CARD_SENTINEL','PERSONA_SENTINEL','SUMMARY_SENTINEL','KEEP_REQUEST'])assert(body.includes(part),part.slice(0,25));
+ const count=workspace.sent.reduce((n,m)=>n+Math.ceil(m.content.length/3)+8,3);
+ assert(count<=limit);
+ if(limit===64000)assert(count>24000);
+ finish('OK');await wait(()=>records.size===1&&idle());
+ assert.equal([...records.values()][0].inputTokens,count);
+ click('[data-sheet=more]');click('[data-sheet=delivery]');
+ assert($('.delivery').textContent.includes('본편 대화 · '+(limit===64000?2:1)+'개'));
 });

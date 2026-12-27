@@ -64,9 +64,8 @@ async function collect(options,target,signal,{inspect=false,approvedFacetPlan=fa
   collectLore(options,chat,signal)
  ]);
  checkTask(target,signal);
- const ctx=await H.context({chat,cards,personas:players,messages,lore},options,counter);
+ const ctx=await H.context({chat,cards,personas:players,messages,lore},options);
  checkTask(target,signal);
- ctx.stats.tokenizer=counter.info();
  return {cid,chat,ctx,counter,lore};
 }
 async function collectFacetOriginalProfiles(options,chat,signal){
@@ -104,7 +103,7 @@ function usesSTContext(options=s,cid=options.connectionId){
 async function collectFacetRelationshipEvidence(options,chat,target,signal,counter){
  const f=SideFacet.clean(options.facet);
  if(options.mode!=='facet'||f.degree!=='preserve'||f.relation!=='original')return null;
- const budget=Math.max(800,Math.min(11000,Math.floor((options.contextBudget||24000)*0.5),Math.floor((options.inputMaxTokens||64000)*0.38)));
+ const budget=Math.max(800,Math.min(11000,Math.floor((options.inputMaxTokens||64000)*0.38)));
  const metadata=H.parseObject(chat.metadata),summary=[];
  const evidence={chat:String(chat.name||'').slice(0,160),summary,dialogue:[]};
  const candidates=[metadata.summary,chat.summary,options.manualSummary].filter(v=>typeof v==='string'&&v.trim());
@@ -303,12 +302,13 @@ async function generate(action='new',quick=null,job=null){
    const taskMessages=C.messages(options,bundle.ctx,task,prior,baseAction,{regen:action==='regenerate'});
    taskMessages.push(...C.auxiliaryTurns(options,options.mode));
    const fitted=await fitTokenBudget(taskMessages,options.inputMaxTokens,bundle.counter);
-   if(fitted.dropped)bundle.ctx.warnings.push('전체 입력 한도에 맞춰 오래된 참고 대화 '+fitted.dropped.toLocaleString()+'개를 추가로 제외했어요.');
+   if(fitted.dropped)bundle.ctx.warnings.push('전체 입력 한도에 맞춰 오래된 본편 대화 '+fitted.dropped.toLocaleString()+'개를 제외했어요.');
+   bundle.ctx.stats.messages-=fitted.dropped;
    if(fitted.tokens>options.inputMaxTokens)throw new Error('과거 대화를 제외해도 전체 입력이 한도를 넘어요. 입력 한도를 높이거나 고정 자료를 줄여 주세요.');
    record.inputTokens=fitted.tokens;
    messages=fitted.messages;
   }
-  if(!job&&options.mode!=='facet')say(useSTContext?(options.loreMode==='selected'?'실리태번 현재 프롬프트 · 직접 선택한 로어북 엔트리 사용':'실리태번 현재 프롬프트 · 캐릭터/월드인포/채팅 컨텍스트 사용'):describe(bundle.ctx));
+  if(!job&&options.mode!=='facet')say(useSTContext?(options.loreMode==='selected'?'실리태번 현재 프롬프트 · 직접 선택한 로어북 엔트리 사용':'실리태번 현재 프롬프트 · 캐릭터/월드인포/채팅 컨텍스트 사용'):describe(bundle.ctx,record.inputTokens,bundle.counter.info()));
   record.tokenizer=bundle.counter.info();checkTask(target,signal);
   const conv=native;
   const history=useSTContext?{
