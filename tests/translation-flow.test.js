@@ -12,13 +12,13 @@ async function boot(settings,article){
  const records=new Map();
  const db={close(){},transaction(){let count=0;const tx={};function req(fn){count++;const r={};setTimeout(()=>{r.result=fn();r.onsuccess?.();count--;setTimeout(()=>{if(!count)tx.oncomplete?.();},0);},0);return r;}tx.objectStore=()=>({getAll:()=>req(()=>[...records.values()]),put:v=>req(()=>records.set(v.id,structuredClone(v))),delete:id=>req(()=>records.delete(id))});return tx;}};
  globalThis.indexedDB={open(){const r={};setTimeout(()=>{r.result=db;r.onsuccess?.();},0);return r;}};
- const events=new Map(),sent=[];let finishGeneration,live=0,peak=0,limited=false;
+ const events=new Map(),sent=[],systems=[];let finishGeneration,live=0,peak=0,limited=false;
  const story=article??Array.from({length:12},(_,i)=>`Paragraph ${i} walks along the quiet harbour where the boats sleep under grey skies and gulls.`).join('\n\n');
  const c={chatId:'current',characterId:0,groupId:null,characters:[{avatar:'a.png',name:'A',data:{name:'A',description:''}}],chat:[{name:'A',mes:'HELLO',is_user:false}],chatMetadata:{},powerUserSettings:{personas:{'u.png':'U'},persona_descriptions:{}},name1:'U',mainApi:'openai',
   extensionSettings:{st_sidestory:{mode:'story',translationMaxTokens:512,translationConnectionId:'fast',...settings},connectionManager:{profiles:[{id:'fast',name:'Fast',api:'openai'}]}},saveSettingsDebounced(){},
   generateQuietPrompt:async()=>new Promise(resolve=>finishGeneration=resolve),getTokenCountAsync:async t=>Math.ceil(t.length/3),getTokenizerModel:()=>'m',eventTypes:{CHAT_CHANGED:'chat',WORLDINFO_ENTRIES_LOADED:'lore'},eventSource:{on(k,f){events.set(k,f);},removeListener(k){events.delete(k);}},
   ConnectionManagerRequestService:{isProfileSupported:()=>true,sendRequest:async(id,messages)=>{
-   assert.equal(id,'fast');sent.push(messages[1].content);live++;peak=Math.max(peak,live);
+   assert.equal(id,'fast');systems.push(messages[0].content);sent.push(messages[1].content);live++;peak=Math.max(peak,live);
    try{await new Promise(r=>setTimeout(r,20));if(settings.rateLimitOnce&&!limited){limited=true;throw new Error('429 Too Many Requests');}
     return {content:messages[1].content.match(/⟦[^⟧]+⟧/g).map(m=>m+'\n번역 '+m).join('\n\n')};}finally{live--;}}}};
  globalThis.SillyTavern={getContext:()=>c};
@@ -34,7 +34,7 @@ async function boot(settings,article){
  click('#generate');await wait(()=>finishGeneration);finishGeneration(story);await wait(()=>records.size===1&&idle());
  const record=()=>[...records.values()][0];
  click('#translate');await wait(()=>record().translationView&&idle());
- return {sent,peak:()=>peak,record,root,$,click,h};
+ return {sent,peak:()=>peak,record,root,$,click,h,systems};
 }
 
 test('fast mode sends the chunks of a long article together through a connection profile',async()=>{
@@ -72,4 +72,41 @@ test('parallelism is a ceiling and does not manufacture extra calls',async()=>{
  assert.equal(long.peak(),2);
  assert.equal((long.record().translationView.content.match(/번역 ⟦/g)||[]).length,90);
  long.h.cleanup();
+});
+
+test('linked translation filters before glossary lookup, preserves source and prioritizes story rules',async t=>{
+ let snapshots=0;
+ globalThis.stLlmTranslationGuide=scope=>{
+  snapshots++;
+  assert.equal(scope.voices,false);
+  assert.equal(scope.character,true);
+  return text=>['Use short sentences.',text.includes('birch')?'birch-term':'',text.includes('oak')?'oak-term':''].join(' ');
+ };
+ globalThis.stFilteringForTranslation=text=>text.replace('oak','birch').replace('omit','');
+ t.after(()=>{delete globalThis.stLlmTranslationGuide;delete globalThis.stFilteringForTranslation;});
+ const article='The oak.\n\nomit\n\nThe sun rose.';
+ const job=await boot({linkVoices:false,translationRules:{'character:a.png':'Preserve the title.'}},article);
+ t.after(()=>job.h.cleanup());
+ assert.equal(snapshots,1);
+ assert.equal(job.sent.length,1);
+ assert.match(job.sent[0],/The birch/);
+ assert.doesNotMatch(job.sent[0],/oak|omit|⟦2⟧/);
+ assert.match(job.systems[0],/birch-term[\s\S]*take precedence[\s\S]*Preserve the title/);
+ assert.doesNotMatch(job.systems[0],/oak-term/);
+ assert.equal(job.record().content,article);
+ assert.doesNotMatch(job.record().translationView.content,/omit|oak/);
+ assert.equal((job.record().translationView.content.match(/번역 ⟦/g)||[]).length,2);
+});
+
+test('link and filter switches are independent of the original settings',async t=>{
+ globalThis.stLlmTranslationGuide=()=>()=>'Linked guidance';
+ globalThis.stFilteringForTranslation=()=>{throw Error('filter should not run');};
+ t.after(()=>{delete globalThis.stLlmTranslationGuide;delete globalThis.stFilteringForTranslation;});
+ for(const config of [{linkTranslator:false},{linkFilter:false},{}]){
+  if(!Object.keys(config).length)delete globalThis.stLlmTranslationGuide;
+  const job=await boot(config,'A gull flew by.');
+  assert.equal(job.systems[0].includes('Linked guidance'),config.linkFilter===false);
+  assert.match(job.sent[0],/A gull flew by/);
+  job.h.cleanup();
+ }
 });

@@ -5,7 +5,21 @@ function cacheSave(){try{sessionStorage.setItem(REQUEST_CACHE_KEY,JSON.stringify
 function cacheRequest(payload,kind){const item={id:H.uuid(),time:new Date().toISOString(),chatId,kind,useSillyTavernContext:payload.useSillyTavernContext===true,status:'전송 중',lore:payload.lore?.map(b=>({name:b.name,entries:b.entries.map(e=>e.name)})),messages:structuredClone(payload.messages)};requestCache.push(item);while(requestCache.length>5||(requestCache.length>1&&JSON.stringify(requestCache).length>2000000))requestCache.shift();cacheSave();return item;}
 async function importLinked(){if(!chatId||chatId!==activeChat())throw new Error('현재 채팅에서 다시 열어 주세요.');const chat=await get('/chats/'+encodeURIComponent(chatId));s.loreIds=H.parseArray(chat.metadata?.activeLorebookIds);s.loreEntries={};persist();render();loadLoreEntries({force:true});}
 function viewerControls(visual=false){const input=(key,label,min,max,step=1)=>field(label,`<input type="number" data-setting="${key}" min="${min}" max="${max}" step="${step}" value="${s[key]}">`);const fonts=[['original','원본'],['pretendard','프리텐다드'],['system','시스템'],['sans','고딕'],['serif','명조'],['mono','고정폭']];return `${visual?`<label class="check"><input type="checkbox" data-setting="visualScripts" ${s.visualScripts?'checked':''}>격리된 HTML 상호작용 실행 (JS)</label><p class="hint">끄면 정적 화면만 표시해요. JS 화면의 번역 전환은 처음부터 다시 열려요. PNG 저장은 현재 화면 상태를 캡처해요.</p><label class="check"><input type="checkbox" data-setting="visualOverride" ${s.visualOverride?'checked':''}>HTML 읽기 설정 덮어쓰기</label>`:''}<div class="viewer-controls">${input(visual?'visualSize':'viewerSize','크기',10,28)}${field('글꼴',select(visual?'visualFont':'viewerFont',fonts))}${visual?'':input('viewerWidth','장평 (%)',75,125)}${input(visual?'visualSpacing':'viewerSpacing','자간 (px)',-2,6,.1)}${input(visual?'visualLine':'viewerLine','행높이',1,3,.05)}</div>${visual?'<p class="hint">기본은 HTML 원본 스타일을 유지해요. 덮어쓰기를 켜야 위 설정이 적용돼요.</p>':''}`;}
-function translationSettings(){const builtin=s.activeTranslationPresetId===C.BUILTIN_TRANSLATION_ID;return `${field('번역할 언어',`<input data-setting="translationLanguage" value="${E(s.translationLanguage)}" placeholder="한국어, English…">`)}${field('번역용 API 연결',select('translationConnectionId',[['','생성용 연결과 동일'],...connections.map(c=>[c.id,c.name+' · '+(c.model||c.provider)])]))}${translationFlowFields()}${field('번역 최대 출력 · 토큰',`<input type="number" data-setting="translationMaxTokens" min="512" max="200000" value="${s.translationMaxTokens}">`)}<p class="hint">약 3,000토큰씩 문단 끝에서 나눠. 긴 문단은 문장 끝을 우선하고, 한도가 작으면 더 잘게 나눠. HTML은 글자만 번역하고 태그 · 스타일 · 코드는 그대로 둬요.</p><span class="label">번역 지침</span><div class="group picker"><label class="picker-main"><small>쓰는 프리셋</small><select id="translation-preset-select" aria-label="번역 프리셋"><option value="${C.BUILTIN_TRANSLATION_ID}" ${builtin?'selected':''}>기본 · 내장</option>${s.translationPresets.map(p=>opt(p.id,p.name,s.activeTranslationPresetId)).join('')}</select></label><button class="icon-btn" data-sheet="translation-menu" aria-label="복제 · 이름 · 지우기" title="복제 · 이름 · 지우기">${smallIcon('more')}</button></div>${builtin?`<div class="notice-box"><span>내장 지침은 잠겨 있어요. 복제하면 이름 표기 · 말투 같은 걸 고칠 수 있어요.</span><button id="translation-preset-clone" class="btn small primary">복제</button></div>`:''}<textarea id="translation-prompt-editor" class="editor-area short" spellcheck="false" ${builtin?'readonly':''} aria-label="번역 지침">${E(builtin?SideExtras.TRANSLATE:translationPresetText())}</textarea>${builtin?'':`<div class="inline-save"><p id="translation-preset-status" class="hint grow">${translationPresetDirty()?'저장하지 않은 변경 사항이 있어요.':'저장된 지침을 쓰고 있어요.'}</p><button id="translation-preset-cancel" class="btn small quiet">되돌리기</button><button id="translation-preset-save" class="btn small primary">저장</button></div>`}<p class="hint">항목 ID와 JSON 응답 형식은 구조를 지키려고 따로 붙어요.</p>`;}
+function translationLinkSettings(){
+ const ready=typeof globalThis.stLlmTranslationGuide==='function';
+ const filtering=typeof globalThis.stFilteringForTranslation==='function';
+ const choices=[['linkCharacter','캐릭터 지침'],['linkChat','채팅 지침'],['linkVoices','말투 카드 · 상대별 예외'],['linkCommon','공통 용어집'],['linkLocal','캐릭터 용어집'],['linkFilter','ST-Filtering']];
+ const status=ready?'LLM Translator · 개인화 연결됨':'개인화 번역기 1.9.0 이상을 켜 줘.';
+ const fields=choices.map(([key,label])=>`<label class="check"><input type="checkbox" data-setting="${key}" ${s[key]?'checked':''}>${label}</label>`).join('');
+ return `<div class="story-link">
+  ${switchRow('linkTranslator','개인화 번역기 연동',s.linkTranslator?status:'외전 전용 설정만 사용해.')}
+  ${s.linkTranslator?`<details><summary>연동 항목 <span data-link-count>${choices.filter(([key])=>s[key]).length} / 6</span></summary>
+   <div class="story-link-options">${fields}</div>
+   <p class="hint">원래 설정에서 켜 둔 항목만 번역용 API로 보내. 내용이 겹치면 외전 전용 규칙을 우선해.${filtering?'':' 필터링은 ST-Filtering 1.3.0 이상이 필요해.'}</p>
+  </details>`:''}
+ </div>`;
+}
+function translationSettings(){const builtin=s.activeTranslationPresetId===C.BUILTIN_TRANSLATION_ID;return `${field('번역할 언어',`<input data-setting="translationLanguage" value="${E(s.translationLanguage)}" placeholder="한국어, English…">`)}${field('번역용 API 연결',select('translationConnectionId',[['','생성용 연결과 동일'],...connections.map(c=>[c.id,c.name+' · '+(c.model||c.provider)])]))}${translationLinkSettings()}${translationFlowFields()}${field('번역 최대 출력 · 토큰',`<input type="number" data-setting="translationMaxTokens" min="512" max="200000" value="${s.translationMaxTokens}">`)}<p class="hint">약 3,000토큰씩 문단 끝에서 나눠. 긴 문단은 문장 끝을 우선하고, 한도가 작으면 더 잘게 나눠. HTML은 글자만 번역하고 태그 · 스타일 · 코드는 그대로 둬요.</p><span class="label">번역 지침</span><div class="group picker"><label class="picker-main"><small>쓰는 프리셋</small><select id="translation-preset-select" aria-label="번역 프리셋"><option value="${C.BUILTIN_TRANSLATION_ID}" ${builtin?'selected':''}>기본 · 내장</option>${s.translationPresets.map(p=>opt(p.id,p.name,s.activeTranslationPresetId)).join('')}</select></label><button class="icon-btn" data-sheet="translation-menu" aria-label="복제 · 이름 · 지우기" title="복제 · 이름 · 지우기">${smallIcon('more')}</button></div>${builtin?`<div class="notice-box"><span>내장 지침은 잠겨 있어요. 복제하면 이름 표기 · 말투 같은 걸 고칠 수 있어요.</span><button id="translation-preset-clone" class="btn small primary">복제</button></div>`:''}<textarea id="translation-prompt-editor" class="editor-area short" spellcheck="false" ${builtin?'readonly':''} aria-label="번역 지침">${E(builtin?SideExtras.TRANSLATE:translationPresetText())}</textarea>${builtin?'':`<div class="inline-save"><p id="translation-preset-status" class="hint grow">${translationPresetDirty()?'저장하지 않은 변경 사항이 있어요.':'저장된 지침을 쓰고 있어요.'}</p><button id="translation-preset-cancel" class="btn small quiet">되돌리기</button><button id="translation-preset-save" class="btn small primary">저장</button></div>`}<p class="hint">구간 번호와 출력 형식은 원래 구조를 지키도록 자동으로 붙여.</p>`;}
 function usageLabel(r){const input=Number(r.inputTokens),output=Number(r.outputTokens),label=r.tokenizer?.label||'이전 기록 · 글자 수 추정';return `${Number.isFinite(input)?'입력 '+input.toLocaleString()+' · ':''}출력 ${(Number.isFinite(output)?output:SideExtras.tokens(r.content)).toLocaleString()} 토큰 · ${label}`;}
 async function sendGeneration(payload,options,kind,onText=()=>{},counter=stHost.tokenCounter(payload.connectionId)){
  const own=payload.abortSignal||controller.signal;delete payload.abortSignal;
@@ -45,24 +59,51 @@ function trProgressView(){
 async function translateCurrent(resume=false){
  if(busy||!current)return;if(!chatId||chatId!==activeChat()||current.chatId!==chatId)throw new Error('현재 채팅의 아티클만 번역할 수 있어요.');const target=chatId,original=current,viewIdAtStart=current.id,viewEpochAtStart=viewEpoch,options=C.settings(resume?current.translationRecovery?.options:s),language=options.translationLanguage.trim();if(!language)throw new Error('설정에서 번역할 언어를 입력해 주세요.');
  const plan=SideExtras.translationPlan(original.content,original.mode);if(!plan.items.length)throw new Error('번역할 텍스트가 없어요.');
- const rules=rulesFor(ownerOf(original.chatId)),instruction=[C.translationPrompt(options,SideExtras.TRANSLATE),rules?'Story-specific rules from the user. Follow them; write names and terms exactly as listed here:\n'+rules:'',options.translationFlow==='smooth'?'If <previous_translation> is given, it is the end of your translation of the text right before these segments: keep names, speech levels and voice consistent with it, and do not translate, repeat or continue it.':'',original.mode!=='visual'?'Preserve existing Markdown formatting and HTML tags/styles in the source text. Do not translate tag names or attributes.':'',SideExtras.TRANSLATE_LINES,'Translate to: '+language].filter(Boolean).join('\n');
+ // Read one immutable guide before any awaits. Never look up another
+ // chat's settings halfway through a parallel job or a retry.
+ const guide=s.linkTranslator&&typeof globalThis.stLlmTranslationGuide==='function'
+  ?globalThis.stLlmTranslationGuide({character:s.linkCharacter,chat:s.linkChat,voices:s.linkVoices,common:s.linkCommon,local:s.linkLocal}):null;
+ const rules=rulesFor(ownerOf(original.chatId));
+ const prompts=new WeakMap();
+ const instructionFor=items=>{
+  if(prompts.has(items))return prompts.get(items);
+  const personal=guide?.(items.map(x=>x.text).join('\n\n'))||'';
+  const prompt=[C.translationPrompt(options,SideExtras.TRANSLATE),personal,
+   rules&&personal?'For conflicting terminology or dialogue preferences, the following story-specific rules take precedence.':'',
+   rules?'Story-specific rules from the user. Follow them; write names and terms exactly as listed here:\n'+rules:'',options.translationFlow==='smooth'?'If <previous_translation> is given, it is the end of your translation of the text right before these segments: keep names, speech levels and voice consistent with it, and do not translate, repeat or continue it.':'',original.mode!=='visual'?'Preserve existing Markdown formatting and HTML tags/styles in the source text. Do not translate tag names or attributes.':'',SideExtras.TRANSLATE_LINES,'Translate to: '+language].filter(Boolean).join('\n');
+  prompts.set(items,prompt);
+  return prompt;
+ };
  const recovery=resume?structuredClone(original.translationRecovery):{source:original.content,options:C.recordSettings(options),chunks:null,responses:[],edits:{},failed:0,error:''};
  if(!recovery||recovery.source!==original.content)throw new Error('원문이 달라져 이전 번역을 복구할 수 없어요.');
  const translated=new Map();let input=0,output=0,chunks=recovery.chunks||[];
+ const omitted=new Set(recovery.omitted||[]);
+ let sourceItems=plan.items;
+ if(!chunks.length&&guide&&s.linkFilter&&typeof globalThis.stFilteringForTranslation==='function'){
+  sourceItems=[];
+  for(const item of plan.items){
+   const text=globalThis.stFilteringForTranslation(item.text);
+   if(typeof text!=='string')throw new Error('번역 필터 결과를 확인해 줘.');
+   if(!text.trim()){omitted.add(item.id);continue;}
+   sourceItems.push({...item,text});
+  }
+  if(!sourceItems.length){say('필터 적용 후 번역할 내용이 없어.');return;}
+  recovery.omitted=[...omitted];
+ }
  busy=true;busyTask='translation';editing=false;page='create';mobilePane='result';controller=new AbortController();const signal=controller.signal;runId='';render();
  try{let cid=options.translationConnectionId||options.connectionId||original.settings?.connectionId;if(!cid&&original.chatId)cid=(await get('/chats/'+encodeURIComponent(original.chatId),controller.signal)).connectionId;cid=cid||connections.find(c=>H.truth(c.isDefault))?.id;if(!cid)throw new Error('번역에 사용할 AI 연결을 선택해 주세요.');const counter=stHost.tokenCounter(cid);
  const profile=cid!=='st-current'||(options.streaming&&stHost.streamingSupported?.()),smooth=options.translationFlow==='smooth',width=!smooth&&profile?Math.max(1,Math.min(4,Number(options.translationParallel)||3)):1;
  if(!chunks.length){
-  const instructionTokens=await counter.text(instruction);
-  const budget=Math.floor(Math.min(options.inputMaxTokens-instructionTokens-256,options.translationMaxTokens-256)/2);
-  chunks=await SideExtras.batches(plan.items,{counter,budget,signal,source:original.content});
+  const budgetFor=async items=>Math.floor(Math.min(options.inputMaxTokens-await counter.text(instructionFor(items))-256,options.translationMaxTokens-256)/2);
+  const budget=await budgetFor([]);
+  chunks=await SideExtras.batches(sourceItems,{counter,budget,budgetFor:guide?budgetFor:null,signal,source:original.content});
   checkTask(target,signal);
   recovery.chunks=chunks;
  }
  const concurrent=Math.min(width,chunks.length);
  const ask=async(items,label,context='',abortSignal)=>{
   const body=SideExtras.markedSource(items);
-  const messages=[{role:'system',content:instruction},{role:'user',content:body}];
+  const messages=[{role:'system',content:instructionFor(items)},{role:'user',content:body}];
   // A previous translation is optional. Keep the entire source even with
   // a small input limit or an unusually token-dense previous response.
   while(context){
@@ -80,7 +121,7 @@ async function translateCurrent(resume=false){
  const retryable=concurrent>1;
  trJob={recordId:original.id,retryable,chunks:chunks.map(()=>({status:'waiting',startedAt:0,endedAt:0,controller:null,retry:false}))};trTick(true);
  snapshot=()=>{if(!done.some(Boolean))return null;const map=assemble();try{return {content:plan.finish(new Map(plan.items.map(x=>[x.id,map.get(x.id)??x.text]))),missing:chunks.map((_,i)=>i).filter(i=>!done[i])};}catch{return null;}};
- const assemble=()=>{const map=new Map();chunks.forEach((chunk,i)=>{if(done[i])for(const item of chunk){const id=item.sourceId??item.id;map.set(id,(map.get(id)||'')+done[i].get(item.id));}});return map;};
+ const assemble=()=>{const map=new Map([...omitted].map(id=>[id,'']));chunks.forEach((chunk,i)=>{if(done[i])for(const item of chunk){const id=item.sourceId??item.id;map.set(id,(map.get(id)||'')+done[i].get(item.id));}});return map;};
  const tail=i=>{const prev=done[i-1];if(!prev)return '';let out='';for(const item of [...chunks[i-1]].reverse()){const t=String(prev.get(item.id)||'').trim();if(!t)continue;out=t+(out?'\n\n'+out:'');if(out.length>1200)break;}return out.slice(-1500);};
  const preview=()=>{if(finished>=chunks.length)return;try{const map=assemble();translationPreview={id:original.id,content:plan.finish(new Map(plan.items.map(x=>[x.id,map.get(x.id)??x.text])))};if(current?.id===original.id)translationShown=true;if(alive)render();}catch{translationPreview=null;}};
  const progress=()=>say(`번역 중 · ${finished}/${chunks.length}${concurrent>1?` · 최대 ${concurrent}개씩 동시에`:''}${chunks.length>1?' · 받은 부분부터 번역으로 보여 줘요.':''}`);

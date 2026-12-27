@@ -86,3 +86,14 @@ test('the host tokenizer controls chunking without a call per paragraph',async()
  const cancel=new AbortController();
  await assert.rejects(X.batches(plan.items,{counter:{text:async()=>{cancel.abort();return 500;}},budget:9872,signal:cancel.signal}),{name:'AbortError'});
 });
+
+test('counts the glossary actually selected for each chunk, even on long single sentences',async()=>{
+ const items=X.translationPlan([paragraph(100),paragraph(120)].join('\n\n'),'story').items;
+ const budgetFor=async group=>group.length===1?500:80;
+ const groups=await X.batches(items,{counter,budget:500,budgetFor});
+ assert.deepEqual(groups,items.map(item=>[item]));
+ for(const size of [50,3900]){
+  const single=X.translationPlan(paragraph(size),'story').items;
+  await assert.rejects(X.batches(single,{counter,budget:6000,budgetFor:async()=>20}),/용어집/);
+ }
+});

@@ -114,7 +114,7 @@ function parseTranslation(raw,items){let data;try{data=JSON.parse(raw.trim().rep
   return [[...group.slice(0,inside),piece(item.text.slice(0,cut))],
           [piece(item.text.slice(cut)),...group.slice(inside+1)]];
  }
- async function batches(items,{counter,budget,signal,source=''}){
+ async function batches(items,{counter,budget,budgetFor,signal,source=''}){
   if(budget<64)throw new Error('번역 지침에 비해 입력이나 출력 한도가 작아. 한도를 높여 줘.');
   const chunks=[],pending=items.length?[items]:[];
   let serial=0;
@@ -126,12 +126,20 @@ function parseTranslation(raw,items){let data;try{data=JSON.parse(raw.trim().rep
    // with many tiny paragraphs into several requests.
    const body=cost>TRANSLATION_TARGET?await counter.text(group.map(x=>x.text).join('\n\n')):cost;
    if(signal?.aborted)throw new DOMException('중단됨','AbortError');
-   const hard=cost>budget||marked.length>490000;
    const target=group===items?TRANSLATION_TARGET:TRANSLATION_TARGET*1.1;
+   // Include only terms found in this candidate chunk. Never reserve the
+   // entire glossary against every request.
+   let limit=budget;
+   if(budgetFor&&cost<=budget&&(body<=target||group.length===1)){
+    limit=Math.min(budget,await budgetFor(group));
+    if(signal?.aborted)throw new DOMException('중단됨','AbortError');
+    if(limit<64&&group.length===1)throw new Error('번역 지침과 용어집이 입력 한도를 넘어. 연동 항목이나 한도를 조절해 줘.');
+   }
+   const hard=cost>limit||marked.length>490000;
    if(!hard&&body<=target){chunks.push(group);continue;}
    // A little slack avoids a fourth request just above 9k. Check the
    // actual token count of each child, including any new segment IDs.
-   const count=Math.max(2,Math.ceil(cost/budget),Math.ceil(marked.length/490000),Math.ceil(body/(TRANSLATION_TARGET*1.05)));
+   const count=Math.max(2,Math.ceil(cost/Math.max(64,limit)),Math.ceil(marked.length/490000),Math.ceil(body/(TRANSLATION_TARGET*1.05)));
    const parts=divideTranslation(group,Math.floor(count/2)/count,hard,()=>serial++,source,body);
    if(!parts)chunks.push(group);
    else pending.push(parts[1],parts[0]);

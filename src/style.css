@@ -1010,3 +1010,14 @@ select{height:36px}
 .lore-audit li{margin-bottom:7px}
 .lore-audit small{display:block;color:var(--accent);font-size:12px}
 .delivery .hint{color:var(--muted)}
+
+/* Shared translation preferences inside the existing settings panel. */
+.story-link{container-type:inline-size;border-block:1px solid var(--line);color:var(--ink)}
+.story-link>.row{min-height:48px;border-bottom:0}
+.story-link>.row small{font-size:12px;white-space:normal;color:var(--muted)}
+.story-link summary{font-size:13px;line-height:1.4;cursor:pointer;padding:12px 2px;border-top:1px solid var(--line)}
+.story-link summary span{float:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.story-link .hint{color:var(--muted);margin:6px 2px 12px}
+.story-link-options{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;padding:0 2px}
+.story-link-options .check{font-size:13px;line-height:1.45;min-height:42px;word-break:keep-all;overflow-wrap:anywhere}
+@container (max-width: 315px){.story-link-options{grid-template-columns:1fr}}
