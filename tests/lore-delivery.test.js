@@ -173,11 +173,12 @@ for(const limit of [64000,16000])test('profile trims only at the complete input 
  const workspace=await openWorkspace(true,{contextBudget:1000,inputMaxTokens:limit,scope:'all'},null,[oldest,recent]);
  const {window,h,$,click,wait,finish,records,idle}=workspace;
  t.after(()=>h.cleanup());
+ globalThis.SillyTavern.getContext().extensionPrompts={memoria_ledger:{value:'KEEP_LEDGER'}};
  $('#request').value='KEEP_REQUEST';$('#request').dispatchEvent(new window.Event('input',{bubbles:true}));
  click('#generate');await wait(()=>workspace.sent);
  const body=workspace.sent.find(r=>r.role==='user').content;
  assert.equal(body.includes(oldest),limit===64000);
- for(const part of [recent,'CARD_SENTINEL','PERSONA_SENTINEL','SUMMARY_SENTINEL','KEEP_REQUEST'])assert(body.includes(part),part.slice(0,25));
+ for(const part of [recent,'KEEP_LEDGER','CARD_SENTINEL','PERSONA_SENTINEL','SUMMARY_SENTINEL','KEEP_REQUEST'])assert(body.includes(part),part.slice(0,25));
  const count=workspace.sent.reduce((n,m)=>n+Math.ceil(m.content.length/3)+8,3);
  assert(count<=limit);
  if(limit===64000)assert(count>24000);
@@ -185,4 +186,75 @@ for(const limit of [64000,16000])test('profile trims only at the complete input 
  assert.equal([...records.values()][0].inputTokens,count);
  click('[data-sheet=more]');click('[data-sheet=delivery]');
  assert($('.delivery').textContent.includes('본편 대화 · '+(limit===64000?2:1)+'개'));
+});
+
+test('connection profile sends registered summaries once and reports the fitted request',async t=>{
+ const w=await openWorkspace(true,{mode:'analysis'});
+ const {window,h,$,click,wait,finish,records,idle}=w;
+ t.after(()=>h.cleanup());
+ const c=globalThis.SillyTavern.getContext();
+ c.chat.unshift({is_user:true,is_system:true,mes:'HIDDEN_TURN'});
+ c.substituteParams=text=>text.replaceAll('{{char}}','TEST_ACTOR');
+ c.extensionPrompts={
+  memoria_ledger:{value:'LEDGER_{{char}}'},memoria_archive:{value:'ARCHIVE_01'},
+  long_memory_main:{value:'LEDGER_{{char}}'},long_memory_anchor:{value:'ANCHOR_01'},
+  long_memory_recall:{value:'RECALL_01'},qvink_memory_1:{value:'Q_MEMORY'},
+  '1_memory':{value:'SUMMARY_SENTINEL'},'2_floating_prompt':{value:'DO_NOT_FORWARD'}
+ };
+ $('#request').value='Compare two routes';$('#request').dispatchEvent(new window.Event('input',{bubbles:true}));
+ click('#generate');await wait(()=>w.sent);
+ const prompt=JSON.stringify(w.sent);
+ for(const key of ['LEDGER_TEST_ACTOR','ARCHIVE_01','ANCHOR_01','RECALL_01','Q_MEMORY','SUMMARY_SENTINEL','DIALOGUE_SENTINEL'])
+  assert.equal(prompt.split(key).length-1,1,key);
+ assert.doesNotMatch(prompt,/DO_NOT_FORWARD|HIDDEN_TURN/);
+ c.extensionPrompts.memoria_ledger.value='NEW_TEXT';
+ click('[data-page=settings]');click('[data-settings-tab=requests]');
+ const report=$('.delivery').textContent;
+ assert.match(report,/요약 확장 · 5개/);assert.match(report,/LEDGER_TEST_ACTOR/);assert.doesNotMatch(report,/NEW_TEXT/);
+ finish('OK');await wait(()=>records.size===1&&idle());
+ assert([...records.values()][0].origin.memories.some(m=>m.text==='LEDGER_TEST_ACTOR'));
+});
+
+for(const enabled of [true,false])test('profile summary switch with only extension memory, enabled='+enabled,async t=>{
+ const w=await openWorkspace(true);
+ const {window,h,$,click,wait,finish,records,idle}=w;
+ t.after(()=>h.cleanup());
+ const c=globalThis.SillyTavern.getContext();
+ if(enabled)c.chatMetadata.summary='';
+ c.extensionPrompts={memoria_archive:{value:'REGISTERED_ONLY'}};
+ $('#request').value='Describe the skyline';$('#request').dispatchEvent(new window.Event('input',{bubbles:true}));
+ click('#open-references');
+ const sw=$('[data-setting=includeSummary]');
+ assert.match($('.sheet').textContent,/현재 등록된 요약 확장 1개/);
+ sw.checked=enabled;sw.dispatchEvent(new window.Event('input',{bubbles:true}));
+ if(enabled)click('[data-reference-mode=summary]');
+ else{
+  $('#reference-summary').value='MANUAL_ONLY';
+  $('#reference-summary').dispatchEvent(new window.Event('input',{bubbles:true}));
+ }
+ click('#close-references-done');click('#generate');await wait(()=>w.sent);
+ const prompt=JSON.stringify(w.sent);
+ assert.equal(prompt.includes('REGISTERED_ONLY'),enabled);
+ assert.equal(prompt.includes('DIALOGUE_SENTINEL'),!enabled);
+ assert.equal(prompt.includes('MANUAL_ONLY'),!enabled);
+ assert(!prompt.includes('SUMMARY_SENTINEL'));
+ finish('OK');await wait(()=>records.size===1&&idle());
+});
+
+test('run an analysis QR with the memory registered at click time in the current room',async t=>{
+ const quickRequests=[{mode:'analysis',id:'q1',name:'Test',request:'QR_TASK'}];
+ const w=await openWorkspace(true,{quickRequests});
+ const {h,$,click,wait,finish,records,idle}=w;
+ t.after(()=>h.cleanup());
+ const c=globalThis.SillyTavern.getContext();
+ c.extensionPrompts={memoria_ledger:{value:'EARLY_VERSION'}};
+ click('[data-sheet=quick]');
+ c.extensionPrompts.memoria_ledger.value='FRESH_VERSION';
+ click('[data-qr=run]');await wait(()=>w.sent);
+ const prompt=JSON.stringify(w.sent);
+ assert.match(prompt,/FRESH_VERSION/);assert.match(prompt,/QR_TASK/);
+ assert.doesNotMatch(prompt,/EARLY_VERSION/);
+ finish('OK');await wait(()=>records.size===1&&idle());
+ click('[data-sheet=more]');click('[data-sheet=delivery]');
+ assert.match($('.delivery').textContent,/memoria_ledger/);
 });

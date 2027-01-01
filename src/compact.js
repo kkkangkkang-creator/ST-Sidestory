@@ -141,6 +141,7 @@ function profileDelivery(r,block,tokens){
  ${loreReport(r)}${section('월드인포 본문',books,total+'개 · ')}
  ${section('본편 대화',ref.dialogue,ref.dialogue.length+'개 · ')}
  ${section('본편 요약',[ref.summary,ref.providedSummary].filter(Boolean).join('\n\n'))}
+ ${section('요약 확장',ref.extensionSummaries,(ref.extensionSummaries?.length||0)+'개 · ')}
  ${section('이전 아티클 · 본문과 요약',article)}
  ${section('유저 요청',task)}`;
 }

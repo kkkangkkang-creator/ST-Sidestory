@@ -191,6 +191,14 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         const raw=get().extensionPrompts||{};
         return Object.entries(raw).filter(([,p])=>typeof p?.value==='string'&&p.value.trim()).map(([key,p])=>({key,label:(EXTENSION_LABELS.find(([re])=>re.test(key))||[])[1]||key,text:p.value,memory:/^(long_memory|memoria|1_memory|qvink_memory)/.test(key)}));
     }
+    // Separate profiles bypass ST's prompt assembly. Read only registered memory
+    // prompts and expand macros at capture time, never when replaying a snapshot.
+    function profileMemories() {
+        const c=get();
+        return extensionPrompts().filter(p=>p.memory).map(({key,text})=>({
+            key, text:typeof c.substituteParams==='function'?c.substituteParams(text):text
+        })).filter(m=>typeof m.text==='string'&&m.text.trim());
+    }
     /** A few distinctive lines of a text, used to tell whether it reached the final prompt (macros and markup make exact matching unreliable). */
     function probesOf(text){return String(text).split('\n').map(x=>x.trim()).filter(x=>x.length>=12&&!/[<>{}\[\]|]/.test(x)).sort((a,b)=>b.length-a.length).slice(0,3).map(x=>x.slice(0,40));}
     function reported(text,full){const probes=probesOf(text);return probes.length?probes.some(p=>full.includes(p)):full.includes(String(text).trim().slice(0,40));}
@@ -674,7 +682,7 @@ export function createSTHost({context = () => globalThis.SillyTavern.getContext(
         } finally {signal?.removeEventListener('abort',handler);}
     }
     return {
-        request,generate,streamingSupported,extensionPrompts,presetNames,currentPresetName,currentAnchor,resolveAnchor,createChatFromRecord,appendToCurrentChat,createCharacterFromProfile,createPersonaFromProfile,currentChatId,currentChat,remoteExcludedBooks,linked,currentPersona,tokenCounter,connections,
+        request,generate,streamingSupported,extensionPrompts,profileMemories,presetNames,currentPresetName,currentAnchor,resolveAnchor,createChatFromRecord,appendToCurrentChat,createCharacterFromProfile,createPersonaFromProfile,currentChatId,currentChat,remoteExcludedBooks,linked,currentPersona,tokenCounter,connections,
         storage:{async get(){return {sideStory:get().extensionSettings?.st_sidestory||{}};},async patch(value){const c=get();if(!c.extensionSettings||typeof c.saveSettingsDebounced!=='function')throw new Error('실리태번 설정 저장 API를 찾지 못했어요.');c.extensionSettings.st_sidestory=structuredClone(value.sideStory);c.saveSettingsDebounced();}},
         setTimeout:globalThis.setTimeout.bind(globalThis),clearTimeout:globalThis.clearTimeout.bind(globalThis),
         onCleanup(fn){cleanups.push(fn);},cleanup(){for(const fn of cleanups.splice(0))fn();}

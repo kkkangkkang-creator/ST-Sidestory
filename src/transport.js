@@ -11,7 +11,7 @@ const HostCore=(()=>{
     const d=parseObject(row?.data,parseObject(row)); const ext=parseObject(d.extensions);
     return {name:d.name||row?.name||'이름 없음',description:d.description||'',personality:d.personality||'',scenario:d.scenario||'',backstory:d.backstory||ext.backstory||'',appearance:d.appearance||ext.appearance||'',exampleDialogue:d.mes_example||d.exampleDialogue||''};
   }
-  async function context({chat,cards=[],personas=[],messages=[],lore=[]}, s) {
+  async function context({chat,cards=[],personas=[],messages=[],lore=[],memories=[]}, s) {
     const meta=parseObject(chat.metadata), warnings=[];
     let eligible=messages.filter(m=>!truth(parseObject(m.extra).hiddenFromAI)&&!truth(parseObject(m.extra).hiddenFromUser)&&m.role!=='system');
     let boundary=-1; eligible.forEach((m,i)=>{if(truth(parseObject(m.extra).isConversationStart))boundary=i;});
@@ -22,10 +22,18 @@ const HostCore=(()=>{
     if(s.scope!=='all'){const n=Math.max(0,Number(s.scope)||0);eligible=n?eligible.slice(-n):[];}
     const names=Object.fromEntries(cards.map(c=>[c.id,character(c).name]));
     const base={characters:cards.map(character),players:personas.map(character),summary:s.includeSummary?(meta.summary||''):'',providedSummary:s.manualSummary||'',world:lore,notes:s.notes||''};
+    // Keep registered memory separate from dialogue so trimming old turns cannot discard it.
+    const seen=new Set([base.summary,base.providedSummary].map(t=>String(t).trim()).filter(Boolean));
+    for(const {key,text} of s.includeSummary?memories:[]){
+      const value=text.trim();
+      if(!value||seen.has(value))continue;
+      seen.add(value);
+      (base.extensionSummaries??=[]).push({source:key,text:value});
+    }
     // Apply the token limit once the full request includes its instructions and articles.
     const dialogue=eligible.map(m=>({speaker:m.role==='user'?'PC':(names[m.characterId]||m.role),text:String(m.content||'')}));
-    if(!dialogue.length&&!base.summary&&!base.providedSummary)warnings.push('참고할 대화·요약이 없어요. 제공된 설정만 사용해요.');
-    if(s.referenceMode==='summary'&&!base.summary&&!base.providedSummary)throw new Error('요약 중심으로 생성하려면 직접 요약을 넣거나 저장된 채팅 요약을 포함해 주세요.');
+    if(!dialogue.length&&!seen.size)warnings.push('참고할 대화·요약이 없어요. 제공된 설정만 사용해요.');
+    if(s.referenceMode==='summary'&&!seen.size)throw new Error('요약 중심으로 생성하려면 직접 요약을 넣거나 저장된 채팅 요약을 포함해 주세요.');
     return {text:JSON.stringify({...base,dialogue}),stats:{messages:dialogue.length,lore:lore.length},warnings};
   }
 

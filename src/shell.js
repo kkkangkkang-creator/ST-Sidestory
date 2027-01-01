@@ -183,7 +183,7 @@ function referencesBody(){
  return `<div class="stack">${continuing?canonSelector():''}${continuing&&selectedCanon()==='only'?'':`<div><span class="label">본편 대화</span><div class="seg"><button data-reference-mode="both" aria-pressed="${!summary}">대화 + 요약</button><button data-reference-mode="summary" aria-pressed="${summary}">요약만</button></div>
  <p class="hint">${summary?'본편 메시지를 빼고 요약을 참고해요.':'최근 대화부터 컨텍스트에 맞춰 자동으로 채워요.'}</p></div>`}
  <div class="group"><button class="row" data-sheet="lore" data-sheet-from="references"><span class="grow">월드인포<small>${E(loreLabel())}</small></span>${icon('next')}</button>
- ${native?`<button class="row" data-sheet="memory-check" data-sheet-from="references"><span class="grow">요약 확장 점검<small>${E(memoryCheckSummary())}</small></span>${icon('next')}</button>`:switchRow('includeSummary','저장된 요약','가장 최근에 저장된 요약을 함께 넣어요')}</div>
+ ${native?`<button class="row" data-sheet="memory-check" data-sheet-from="references"><span class="grow">요약 확장 점검<small>${E(memoryCheckSummary())}</small></span>${icon('next')}</button>`:switchRow('includeSummary','저장된 요약',s.mode==='facet'?'가장 최근에 저장된 요약을 함께 넣어요':'저장된 요약과 요약 확장 내용을 선택한 연결로 보내요. 현재 등록된 요약 확장 '+(stHost.extensionPrompts?.()||[]).filter(p=>p.memory).length+'개')}</div>
  ${continuing&&selectedCanon()!=='live'?'':field('본편 요약 추가 · 선택',`<textarea id="reference-summary" rows="3" placeholder="더 기억할 사건이나 관계를 적어 주세요.">${E(s.summaryByChat[chatId||'_none']||'')}</textarea>`)}
  <div><span class="label">함께 참고하는 인물</span><div class="st-current-cards">${currentCardView()}${personas.map(c=>`<span class="st-current-card">${E(H.character(c).name)} · 페르소나</span>`).join('')}</div></div>
  <p class="hint">대화 범위와 추가 요약, 월드인포 선택은 이 채팅에 저장돼요.</p></div>`;

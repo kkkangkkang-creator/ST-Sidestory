@@ -64,9 +64,12 @@ async function collect(options,target,signal,{inspect=false,approvedFacetPlan=fa
   collectLore(options,chat,signal)
  ]);
  checkTask(target,signal);
- const ctx=await H.context({chat,cards,personas:players,messages,lore},options);
+ // A frozen series must never pick up memories from a later point in the chat.
+ const memories=cid!=='st-current'&&options.mode!=='facet'&&options.includeSummary
+  ?(options.originOverride?.memories??stHost.profileMemories?.()??[]):[];
+ const ctx=await H.context({chat,cards,personas:players,messages,lore,memories},options);
  checkTask(target,signal);
- return {cid,chat,ctx,counter,lore};
+ return {cid,chat,ctx,counter,lore,memories};
 }
 async function collectFacetOriginalProfiles(options,chat,signal){
  const f=SideFacet.clean(options.facet);
@@ -242,6 +245,10 @@ async function generate(action='new',quick=null,job=null){
     options.notes=[options.notes,text].filter(Boolean).join('\n\n');
    }
    record.origin=C.cleanOrigin(origin)||C.cleanOrigin({summary:bundle.chat.metadata?.summary,manual:options.manualSummary});
+   if(!previous&&bundle.memories){
+    record.origin.memories=bundle.memories;
+    if(job&&job.run.memories===undefined)job.run.memories=bundle.memories;
+   }
    if(bundle.cid==='st-current')record.settings.stPreset=options.stPreset||stHost.currentPresetName?.()||'';
   }
   if(options.mode==='facet'&&!useApprovedFacetPlan){
